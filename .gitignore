@@ -1,0 +1,83 @@
+# dependencies
+node_modules/
+
+# build output
+/.release/
+dist/
+coverage/
+src-tauri/target/
+target-check/
+*.tsbuildinfo
+/vite.config.js
+/vite.config.d.ts
+
+# environment
+.env
+.env.*
+!.env.example
+.npmrc
+.netrc
+.ssh/
+.aws/
+*.pem
+*.pfx
+*.p12
+*.key
+*.jks
+*.keystore
+credentials.json
+auth.json
+
+# Local softphone profiles and exports
+accounts.json
+contacts.csv
+call-history*.csv
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.pcap
+*.pcapng
+*.har
+*.dmp
+*.wav
+/data/
+/recordings/
+portable.id
+
+# Release artifacts stay outside the source tree
+*.exe
+*.msi
+*.dll
+*.pdb
+*.zip
+*.rar
+*.7z
+
+# IDE
+.vscode/settings.json
+.vscode/*.log
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Tauri
+src-tauri/gen/
+WixTools/
+
+# Backup / temp files
+*.bak
+*.backup
+*.orig
+
+# Logs
+*.log
+*.log.*
+*.log-*
+src-tauri/src/**/*.log

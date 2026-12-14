@@ -1,0 +1,226 @@
+import { clsx } from "clsx";
+import { CircleAlert, Loader2 } from "lucide-react";
+import { useId } from "react";
+import type { RegistrationStatus } from "../types";
+import type { RegistrationStatusAction } from "../utils/registrationStatusToggle";
+import { HANDOVER_UNCONFIRMED } from "../utils/sipRegistration";
+
+interface RegistrationStatusButtonProps {
+  status: RegistrationStatus;
+  canToggle: boolean;
+  pendingAction: RegistrationStatusAction | null;
+  blockedByOtherAccount: boolean;
+  errorMessage: string | null;
+  operationError: string | null;
+  onToggle: () => void;
+}
+
+interface RegistrationStatusPresentation {
+  label: string;
+  description: string;
+  title: string;
+  announcement: string;
+  tone: "online" | "offline" | "busy" | "error";
+  busy: boolean;
+  error: boolean;
+}
+
+function getRegistrationStatusPresentation({
+  status,
+  canToggle,
+  pendingAction,
+  blockedByOtherAccount,
+  errorMessage,
+  operationError,
+}: Omit<
+  RegistrationStatusButtonProps,
+  "onToggle"
+>): RegistrationStatusPresentation {
+  const online = status === "registered";
+
+  if (!canToggle) {
+    return {
+      label: "No account",
+      description: "Add a SIP account to enable status control.",
+      title: "Add a SIP account to enable status control",
+      announcement: "SIP status control unavailable. Add a SIP account.",
+      tone: "offline",
+      busy: false,
+      error: false,
+    };
+  }
+
+  if (blockedByOtherAccount) {
+    return {
+      label: "Updating…",
+      description: "Finishing a SIP status change for another account.",
+      title: "Finishing another SIP status change",
+      announcement: "Finishing a SIP status change for another account.",
+      tone: "busy",
+      busy: true,
+      error: false,
+    };
+  }
+
+  if (pendingAction === "go-offline" || status === "unregistering") {
+    return {
+      label: "Disconnecting…",
+      description: "Disconnecting the SIP account.",
+      title: "Going offline",
+      announcement: "Disconnecting the SIP account.",
+      tone: "busy",
+      busy: true,
+      error: false,
+    };
+  }
+
+  if (pendingAction === "go-online" || status === "registering") {
+    return {
+      label: "Connecting…",
+      description: "Connecting the SIP account.",
+      title: "Going online",
+      announcement: "Connecting the SIP account.",
+      tone: "busy",
+      busy: true,
+      error: false,
+    };
+  }
+
+  if (online) {
+    const failedDescription = operationError
+      ? ` Last action failed: ${operationError}`
+      : "";
+    return {
+      label: "Online",
+      description: `Current status Online. Press to go offline.${failedDescription}`,
+      title: operationError
+        ? `Online — ${operationError}`
+        : "Go offline",
+      announcement: operationError
+        ? `SIP status Online. ${operationError} Press to retry.`
+        : "SIP status Online. Press to go offline.",
+      tone: operationError ? "error" : "online",
+      busy: false,
+      error: Boolean(operationError),
+    };
+  }
+
+  if (status === "unregisterFailed") {
+    const feedback = errorMessage ? `${errorMessage} Press to retry going offline.` : operationError;
+    return {
+      label: "Unconfirmed",
+      description: feedback ?? "The server did not confirm going offline. Press to retry.",
+      title: errorMessage ?? operationError ?? "Retry going offline",
+      announcement: feedback ?? "Offline status is unconfirmed. Press to retry.",
+      tone: "error", busy: false, error: true,
+    };
+  }
+  const failure = errorMessage ?? operationError;
+  if (failure === HANDOVER_UNCONFIRMED) {
+    return {
+      label: "Offline", description: HANDOVER_UNCONFIRMED,
+      title: HANDOVER_UNCONFIRMED, announcement: HANDOVER_UNCONFIRMED,
+      tone: "error", busy: false, error: true,
+    };
+  }
+  if (failure) {
+    return {
+      label: "Offline",
+      description: `Current status Offline. Registration failed: ${failure}. Press to retry.`,
+      title: `Offline — ${failure}. Click to retry.`,
+      announcement: `SIP status Offline. Registration failed: ${failure}. Press to retry.`,
+      tone: "error",
+      busy: false,
+      error: true,
+    };
+  }
+
+  return {
+    label: "Offline",
+    description: "Current status Offline. Press to go online.",
+    title: "Go online",
+    announcement: "SIP status Offline. Press to go online.",
+    tone: "offline",
+    busy: false,
+    error: false,
+  };
+}
+
+export function RegistrationStatusButton({
+  status,
+  canToggle,
+  pendingAction,
+  blockedByOtherAccount,
+  errorMessage,
+  operationError,
+  onToggle,
+}: RegistrationStatusButtonProps) {
+  const descriptionId = useId();
+  const presentation = getRegistrationStatusPresentation({
+    status,
+    canToggle,
+    pendingAction,
+    blockedByOtherAccount,
+    errorMessage,
+    operationError,
+  });
+  const disabled = !canToggle || presentation.busy;
+  const online = status === "registered";
+
+  return (
+    <>
+      <button
+        type="button"
+        onClick={onToggle}
+        disabled={disabled}
+        aria-label="SIP online status"
+        aria-describedby={descriptionId}
+        aria-pressed={online}
+        aria-busy={presentation.busy}
+        title={presentation.title}
+        className={clsx(
+          "inline-flex h-6 w-[60px] shrink-0 items-center justify-center gap-1 rounded-lg border px-0.5 text-[9px] font-medium outline-none",
+          "shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_3px_10px_rgba(0,0,0,0.18)]",
+          "transition-[transform,background-color,border-color,box-shadow,color] duration-150 ease-out",
+          "focus-visible:ring-2 focus-visible:ring-primary-400/60 focus-visible:ring-offset-1 focus-visible:ring-offset-surface-950",
+          "motion-safe:enabled:active:translate-y-px motion-safe:enabled:active:scale-[0.97] motion-safe:enabled:active:shadow-none",
+          "motion-reduce:transform-none motion-reduce:transition-none disabled:transform-none",
+          presentation.tone === "online" &&
+            "border-success-500/35 bg-success-500/10 text-success-300 enabled:hover:border-success-400/50 enabled:hover:bg-success-500/15",
+          presentation.tone === "offline" &&
+            "border-white/10 bg-white/5 text-surface-400 enabled:hover:border-white/20 enabled:hover:bg-white/10 enabled:hover:text-surface-200",
+          presentation.tone === "busy" &&
+            "cursor-wait border-warning-500/35 bg-warning-500/10 text-warning-300",
+          presentation.tone === "error" &&
+            "border-danger-500/35 bg-danger-500/10 text-danger-300 enabled:hover:border-danger-400/55 enabled:hover:bg-danger-500/15",
+          !canToggle && "cursor-not-allowed opacity-60",
+        )}
+      >
+        {presentation.busy ? (
+          <Loader2
+            size={10}
+            className="shrink-0 animate-spin motion-reduce:animate-none"
+            aria-hidden="true"
+          />
+        ) : presentation.error ? (
+          <CircleAlert size={10} className="shrink-0" aria-hidden="true" />
+        ) : (
+          <span
+            aria-hidden="true"
+            className={clsx(
+              "h-1.5 w-1.5 shrink-0 rounded-full",
+              online ? "bg-success-400" : "bg-surface-500",
+            )}
+          />
+        )}
+        <span className="min-w-0 truncate">{presentation.label}</span>
+      </button>
+      <span id={descriptionId} className="sr-only">
+        {presentation.description}
+      </span>
+      <span className="sr-only" aria-live="polite" aria-atomic="true">
+        {presentation.announcement}
+      </span>
+    </>
+  );
+}

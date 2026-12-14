@@ -1,0 +1,14 @@
+{
+  "id": "note-123",
+  "body": "Call the customer back about the synthetic order.",
+  "dueAtUtc": "2026-07-21T09:30:00.000Z",
+  "createdAt": "2026-07-20T08:00:00.000Z",
+  "updatedAt": "2026-07-20T08:15:00.000Z",
+  "completedAt": null,
+  "notificationAttemptedAt": null,
+  "contactId": "contact-123",
+  "callRecordId": "call-record-123",
+  "accountId": "account-123",
+  "subjectName": "Synthetic Customer",
+  "subjectNumber": "1002"
+}

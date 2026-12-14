@@ -1,0 +1,9 @@
+{
+  "id": "rec-1",
+  "remoteName": "Bob",
+  "remoteNumber": "2002",
+  "callType": "declined",
+  "startedAt": "2026-01-01T10:00:00Z",
+  "durationSecs": 0,
+  "accountId": "acc-1"
+}

@@ -1,0 +1,151 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, DEV]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  frontend:
+    if: github.event.repository.visibility == 'public' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+      - run: npm run test:run
+      - run: npm run release:check
+      - if: runner.os == 'Windows'
+        run: |
+          ./scripts/verify-signpath.test.ps1
+          ./scripts/test-windows-installer.test.ps1
+
+  ipc-sql-boundaries:
+    if: github.event.repository.visibility == 'public' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Forbid raw invoke() outside src/utils/api.ts
+        run: |
+          set -euo pipefail
+          matches=$(grep -rnE 'from "@tauri-apps/api/core"' src \
+            --include='*.ts' --include='*.tsx' \
+            | grep -v 'src/utils/api.ts' \
+            | grep -v '\.test\.' || true)
+          if [ -n "$matches" ]; then
+            echo "::error::Raw Tauri core import found outside src/utils/api.ts:"
+            echo "$matches"
+            exit 1
+          fi
+      - name: Forbid inline SQL outside src-tauri/src/db.rs
+        run: |
+          set -euo pipefail
+          matches=$(grep -rnE '"(SELECT|INSERT INTO|UPDATE|DELETE FROM|CREATE TABLE|ALTER TABLE) ' \
+            src-tauri/src --include='*.rs' \
+            | grep -v 'src-tauri/src/db.rs' || true)
+          if [ -n "$matches" ]; then
+            echo "::error::Inline SQL found outside src-tauri/src/db.rs:"
+            echo "$matches"
+            exit 1
+          fi
+
+  security-grep:
+    if: github.event.repository.visibility == 'public' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Forbid sensitive logging patterns
+        run: |
+          set -euo pipefail
+          matches=$(grep -rnE '(debug!|info!|warn!|error!).*(Authorization|WWW-Authenticate|Proxy-Authorization|Proxy-Authenticate|token=|password=|SDP.*\\n|\{sdp\}|display\(\))' \
+            src-tauri/src --include='*.rs' || true)
+          if [ -n "$matches" ]; then
+            echo "::error::Sensitive logging pattern found:"
+            echo "$matches"
+            exit 1
+          fi
+      - name: Forbid obvious unmasked phone logging
+        run: |
+          set -euo pipefail
+          matches=$(grep -rnE '(debug!|info!|warn!|error!).*(remote_number|remoteNumber|caller_number|callerNumber|phone_number|phoneNumber)' \
+            src-tauri/src --include='*.rs' \
+            | grep -v 'mask_phone' || true)
+          if [ -n "$matches" ]; then
+            echo "::error::Possible unmasked phone logging found:"
+            echo "$matches"
+            exit 1
+          fi
+
+  rust:
+    if: github.event.repository.visibility == 'public' || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: src-tauri
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Linux Tauri system dependencies
+        if: matrix.os == 'ubuntu-latest'
+        working-directory: .
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libasound2-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            libglib2.0-dev \
+            pkg-config
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+          components: rustfmt, clippy
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Build frontend assets for Tauri context
+        working-directory: .
+        run: |
+          npm ci
+          npm run build
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: src-tauri
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --locked --all-targets --all-features -- -D clippy::correctness -D clippy::suspicious
+      - run: cargo test --locked --all-targets --all-features

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-create-conference"
+description = "Enables the create_conference command without any pre-configured scope."
+commands.allow = ["create_conference"]
+
+[[permission]]
+identifier = "deny-create-conference"
+description = "Denies the create_conference command without any pre-configured scope."
+commands.deny = ["create_conference"]

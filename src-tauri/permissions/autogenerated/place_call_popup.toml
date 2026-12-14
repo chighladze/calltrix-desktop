@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-place-call-popup"
+description = "Enables the place_call_popup command without any pre-configured scope."
+commands.allow = ["place_call_popup"]
+
+[[permission]]
+identifier = "deny-place-call-popup"
+description = "Denies the place_call_popup command without any pre-configured scope."
+commands.deny = ["place_call_popup"]

@@ -1,0 +1,46 @@
+{
+  "previousStartMs": 1795910400000,
+  "startMs": 1796515200000,
+  "endMs": 1797120000000,
+  "asOfMs": 1797076800000,
+  "refreshAtMs": 1797120000000,
+  "sessions": [
+    { "startMs": 1796979600000, "endMs": 1796985000000 },
+    { "startMs": 1797075000000, "endMs": null }
+  ],
+  "calls": {
+    "answered": 4,
+    "missed": 1,
+    "declined": 1,
+    "outgoing": 3,
+    "connected": 2,
+    "talkSecs": 720,
+    "longestSecs": 240,
+    "autoAnswers": 1,
+    "manualAnswers": 3,
+    "timedAnswers": 3,
+    "withinTenSecs": 2,
+    "medianAnswerMs": 9500
+  },
+  "previousCalls": {
+    "answered": 1,
+    "missed": 0,
+    "declined": 0,
+    "outgoing": 2,
+    "connected": 1,
+    "talkSecs": 130,
+    "longestSecs": 120,
+    "autoAnswers": 1,
+    "manualAnswers": 0,
+    "timedAnswers": 0,
+    "withinTenSecs": 0,
+    "medianAnswerMs": null
+  },
+  "hourly": [0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  "reminders": {
+    "scheduled": 4,
+    "completed": 2,
+    "overdue": 1,
+    "nextDueMs": 1797080400000
+  }
+}

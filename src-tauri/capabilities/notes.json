@@ -1,0 +1,11 @@
+{
+  "identifier": "notes",
+  "description": "Least-privilege capability for the fixed operator Notes window",
+  "windows": ["notes"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "notes-commands"
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "label": "incoming-call-42",
+  "kind": "incomingCall",
+  "savedPosition": {
+    "x": -640,
+    "y": 120
+  },
+  "randomize": false,
+  "focus": true,
+  "bringMainToFront": false
+}

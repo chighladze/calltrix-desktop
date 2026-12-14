@@ -1,0 +1,87 @@
+[package]
+name = "calltrix"
+version = "0.1.0"
+description = "Windows-first open-source SIP softphone"
+authors = ["Calltrix Team"]
+edition = "2021"
+rust-version = "1.89"
+license = "MIT"
+repository = "https://github.com/chighladze/calltrix-desktop"
+
+[lib]
+name = "calltrix_lib"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+tauri-plugin-notification = "2"
+tauri-plugin-dialog = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+thiserror = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-appender = "0.2"
+uuid = { version = "1", features = ["v4", "serde"] }
+jiff = "0.2.40"
+parking_lot = "0.12"
+directories = "5"
+keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native"] }
+
+# SIP Digest Auth
+md5 = { version = "0.10", package = "md-5" }
+digest = "0.10"
+
+# Non-secret recovery journal fingerprints
+sha2 = "0.10"
+
+# Audio
+cpal = "0.15"
+ringbuf = "0.5.2"
+
+# RTP
+rand = "0.8"
+hickory-resolver = "0.26"
+
+# Database
+rusqlite = { version = "0.41.1", features = ["bundled", "fallible_uint"] }
+
+# Windows low-latency timer, private storage and early startup errors
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Media",
+    "Win32_Security",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
+
+# Dev builds MUST be optimized for real-time audio processing.
+# Without optimization, float-point resampling in cpal callbacks
+# causes buffer underruns → crackling/noise.
+[profile.dev]
+opt-level = 2
+incremental = false
+codegen-units = 1
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
+tauri-plugin-single-instance = "2"

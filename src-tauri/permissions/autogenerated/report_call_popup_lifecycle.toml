@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-report-call-popup-lifecycle"
+description = "Enables the report_call_popup_lifecycle command without any pre-configured scope."
+commands.allow = ["report_call_popup_lifecycle"]
+
+[[permission]]
+identifier = "deny-report-call-popup-lifecycle"
+description = "Denies the report_call_popup_lifecycle command without any pre-configured scope."
+commands.deny = ["report_call_popup_lifecycle"]

@@ -1,0 +1,20 @@
+{
+  "label": "Work",
+  "server": "sip.example.com",
+  "port": 5060,
+  "username": "1001",
+  "domain": "example.com",
+  "authId": "1001",
+  "password": "",
+  "displayName": "Agent One",
+  "dialingPrefix": "9",
+  "proxy": "",
+  "transport": "udp",
+  "srtp": "disabled",
+  "iceEnabled": false,
+  "stunServer": "",
+  "keepAlive": 30,
+  "registerRefresh": 600,
+  "publishPresence": false,
+  "enabled": true
+}

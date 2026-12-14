@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-hold-call"
+description = "Enables the hold_call command without any pre-configured scope."
+commands.allow = ["hold_call"]
+
+[[permission]]
+identifier = "deny-hold-call"
+description = "Denies the hold_call command without any pre-configured scope."
+commands.deny = ["hold_call"]

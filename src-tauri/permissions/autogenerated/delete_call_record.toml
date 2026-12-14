@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-delete-call-record"
+description = "Enables the delete_call_record command without any pre-configured scope."
+commands.allow = ["delete_call_record"]
+
+[[permission]]
+identifier = "deny-delete-call-record"
+description = "Denies the delete_call_record command without any pre-configured scope."
+commands.deny = ["delete_call_record"]

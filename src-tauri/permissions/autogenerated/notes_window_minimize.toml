@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-notes-window-minimize"
+description = "Enables the notes_window_minimize command without any pre-configured scope."
+commands.allow = ["notes_window_minimize"]
+
+[[permission]]
+identifier = "deny-notes-window-minimize"
+description = "Denies the notes_window_minimize command without any pre-configured scope."
+commands.deny = ["notes_window_minimize"]

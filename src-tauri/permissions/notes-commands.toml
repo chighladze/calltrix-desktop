@@ -1,0 +1,16 @@
+[[permission]]
+identifier = "notes-commands"
+description = "Allows the fixed Notes window to manage local operator notes and only its own window state."
+commands.allow = [
+  "list_operator_notes",
+  "create_operator_note",
+  "update_operator_note",
+  "set_operator_note_completed",
+  "delete_operator_note",
+  "get_operator_note_summary",
+  "take_pending_operator_note_context",
+  "set_notes_window_always_on_top",
+  "notes_window_minimize",
+  "notes_window_close",
+  "get_notes_theme",
+]

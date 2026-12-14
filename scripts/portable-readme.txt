@@ -1,0 +1,30 @@
+Calltrix Portable for Windows x64 (alpha)
+
+Extract the entire Calltrix-Portable folder to a trusted, writable NTFS
+location. Run Calltrix.exe from that folder. Microsoft Edge WebView2 Runtime
+must be available on the computer.
+
+The first launch creates data/ beside Calltrix.exe. This profile is separate
+from an installed copy. It includes settings, accounts, contacts, call history,
+messages and notes. These files are unencrypted. Keep the folder and any
+backups private and protect removable drives with encryption.
+
+Windows stores SIP passwords separately for your user. Be prepared to enter
+them again after moving to another PC or Windows account.
+
+Keep data/portable.id with the profile. Copies with the same ID share a
+credential namespace on the same Windows account. Use one copy at a time.
+NTFS permissions can prevent another user from opening the original drive.
+To transfer to a different Windows account, close the app as the original
+user and transfer a private copy of the entire folder using secure storage.
+Extract it into a private folder owned by the destination user without
+preserving the old NTFS permissions. Do not grant everyone access.
+
+Close Calltrix completely before copying the folder or removing the drive.
+Wait for WebView2 to finish closing. If Windows reports that files are
+still in use, wait a few seconds and retry. Eject removable drives safely.
+To update, back up the whole folder, then replace the application files
+with those from the new portable archive. Keep the existing data/ folder.
+
+This alpha uses unencrypted SIP and RTP. Use a trusted network and avoid
+sensitive calls, messages and PIN entry.

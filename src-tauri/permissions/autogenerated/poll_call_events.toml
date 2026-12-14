@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-poll-call-events"
+description = "Enables the poll_call_events command without any pre-configured scope."
+commands.allow = ["poll_call_events"]
+
+[[permission]]
+identifier = "deny-poll-call-events"
+description = "Denies the poll_call_events command without any pre-configured scope."
+commands.deny = ["poll_call_events"]

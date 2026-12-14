@@ -1,0 +1,48 @@
+{
+  "schemaVersion": 2,
+  "reportId": "32fd6a15-b066-4a49-a4f3-5314afa76b91",
+  "appVersion": "0.1.0",
+  "buildId": "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+  "buildRevision": "0123456789abcdef0123456789abcdef01234567",
+  "launchId": "624319f5-aa24-437b-84d2-84ab41e74827",
+  "direction": "incoming",
+  "startedAt": "2030-06-15T12:00:00Z",
+  "endedAt": "2030-06-15T12:00:12Z",
+  "connectedAt": "2030-06-15T12:00:02Z",
+  "endReason": "remoteBye",
+  "sipStatus": null,
+  "answerAck": "received",
+  "answerSource": "incomingWindow",
+  "endSource": "remotePeer",
+  "furthestStage": "answerAcknowledged",
+  "rtpPhases": {
+    "beforeAnswer": { "rxPackets": 0, "txPackets": 0, "networkGapFrames": 0 },
+    "afterAnswer": { "rxPackets": 210, "txPackets": 500, "networkGapFrames": 2 }
+  },
+  "rtpStartup": {
+    "connectedDurationMs": 10000,
+    "rxExpected": true,
+    "txExpected": true,
+    "firstRxMs": 84,
+    "firstTxMs": 12,
+    "rxPacketsFirst3s": 146,
+    "txPacketsFirst3s": 150
+  },
+  "media": [
+    {
+      "elapsedMs": 12000,
+      "finalSample": true,
+      "rxPackets": 210,
+      "txPackets": 500,
+      "inputCallbacks": 500,
+      "outputCallbacks": 501,
+      "networkGapFrames": 2,
+      "rxExpected": true,
+      "txExpected": true,
+      "held": false,
+      "muted": false,
+      "issues": ["noIncomingRtp"]
+    }
+  ],
+  "mediaTruncated": false
+}

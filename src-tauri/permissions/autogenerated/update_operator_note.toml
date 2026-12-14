@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-update-operator-note"
+description = "Enables the update_operator_note command without any pre-configured scope."
+commands.allow = ["update_operator_note"]
+
+[[permission]]
+identifier = "deny-update-operator-note"
+description = "Denies the update_operator_note command without any pre-configured scope."
+commands.deny = ["update_operator_note"]

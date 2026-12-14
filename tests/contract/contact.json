@@ -1,0 +1,13 @@
+{
+  "id": "ct-1",
+  "name": "Bob",
+  "number": "2002",
+  "phone": "+10000002002",
+  "mobile": "",
+  "email": "bob@example.com",
+  "company": "Acme",
+  "notes": "",
+  "starred": true,
+  "presence": "online",
+  "avatarUrl": ""
+}

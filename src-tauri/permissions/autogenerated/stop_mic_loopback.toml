@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-stop-mic-loopback"
+description = "Enables the stop_mic_loopback command without any pre-configured scope."
+commands.allow = ["stop_mic_loopback"]
+
+[[permission]]
+identifier = "deny-stop-mic-loopback"
+description = "Denies the stop_mic_loopback command without any pre-configured scope."
+commands.deny = ["stop_mic_loopback"]

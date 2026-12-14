@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-toggle-video-call"
+description = "Enables the toggle_video_call command without any pre-configured scope."
+commands.allow = ["toggle_video_call"]
+
+[[permission]]
+identifier = "deny-toggle-video-call"
+description = "Denies the toggle_video_call command without any pre-configured scope."
+commands.deny = ["toggle_video_call"]

@@ -1,0 +1,23 @@
+{
+  "id": "call-uuid-1",
+  "callId": 42,
+  "remoteUri": "sip:2002@example.com",
+  "remoteName": "Bob",
+  "remoteNumber": "2002",
+  "direction": "incoming",
+  "state": "connected",
+  "startedAt": "2026-01-01T10:00:00Z",
+  "connectedAt": "2026-01-01T10:00:05Z",
+  "durationSecs": 125,
+  "isMuted": false,
+  "isOnHold": false,
+  "isRecording": true,
+  "isEncrypted": false,
+  "inConference": false,
+  "localVideoEnabled": false,
+  "remoteOfferedVideo": false,
+  "videoNegotiated": false,
+  "videoCodec": null,
+  "accountId": "acc-1",
+  "remoteMediaStarted": false
+}

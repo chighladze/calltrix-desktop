@@ -1,0 +1,9 @@
+{
+  "body": "Review the synthetic account request.",
+  "dueAtUtc": "2030-06-15T12:00:00.000Z",
+  "contactId": "contact-fixture-42",
+  "callRecordId": null,
+  "accountId": "account-fixture-7",
+  "subjectName": "Fixture Customer",
+  "subjectNumber": null
+}

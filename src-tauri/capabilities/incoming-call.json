@@ -1,0 +1,14 @@
+{
+  "identifier": "incoming-call",
+  "description": "Capability for the incoming call popup windows",
+  "windows": ["incoming-call-*"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "core:window:allow-close",
+    "core:window:allow-destroy",
+    "core:window:allow-set-focus",
+    "incoming-call-commands"
+  ]
+}

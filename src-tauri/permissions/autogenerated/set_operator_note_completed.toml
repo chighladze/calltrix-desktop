@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-set-operator-note-completed"
+description = "Enables the set_operator_note_completed command without any pre-configured scope."
+commands.allow = ["set_operator_note_completed"]
+
+[[permission]]
+identifier = "deny-set-operator-note-completed"
+description = "Denies the set_operator_note_completed command without any pre-configured scope."
+commands.deny = ["set_operator_note_completed"]

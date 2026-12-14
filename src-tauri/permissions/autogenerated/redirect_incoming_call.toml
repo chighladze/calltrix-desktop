@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-redirect-incoming-call"
+description = "Enables the redirect_incoming_call command without any pre-configured scope."
+commands.allow = ["redirect_incoming_call"]
+
+[[permission]]
+identifier = "deny-redirect-incoming-call"
+description = "Denies the redirect_incoming_call command without any pre-configured scope."
+commands.deny = ["redirect_incoming_call"]

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-incoming-call-details"
+description = "Enables the get_incoming_call_details command without any pre-configured scope."
+commands.allow = ["get_incoming_call_details"]
+
+[[permission]]
+identifier = "deny-get-incoming-call-details"
+description = "Denies the get_incoming_call_details command without any pre-configured scope."
+commands.deny = ["get_incoming_call_details"]

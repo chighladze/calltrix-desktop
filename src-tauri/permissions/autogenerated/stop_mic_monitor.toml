@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-stop-mic-monitor"
+description = "Enables the stop_mic_monitor command without any pre-configured scope."
+commands.allow = ["stop_mic_monitor"]
+
+[[permission]]
+identifier = "deny-stop-mic-monitor"
+description = "Denies the stop_mic_monitor command without any pre-configured scope."
+commands.deny = ["stop_mic_monitor"]

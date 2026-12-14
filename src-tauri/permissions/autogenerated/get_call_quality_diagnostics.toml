@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-call-quality-diagnostics"
+description = "Enables the get_call_quality_diagnostics command without any pre-configured scope."
+commands.allow = ["get_call_quality_diagnostics"]
+
+[[permission]]
+identifier = "deny-get-call-quality-diagnostics"
+description = "Denies the get_call_quality_diagnostics command without any pre-configured scope."
+commands.deny = ["get_call_quality_diagnostics"]

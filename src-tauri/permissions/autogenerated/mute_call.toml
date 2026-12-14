@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-mute-call"
+description = "Enables the mute_call command without any pre-configured scope."
+commands.allow = ["mute_call"]
+
+[[permission]]
+identifier = "deny-mute-call"
+description = "Denies the mute_call command without any pre-configured scope."
+commands.deny = ["mute_call"]

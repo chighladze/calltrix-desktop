@@ -1,0 +1,6 @@
+[
+  "ready",
+  "invalid_route",
+  "runtime_error",
+  "unhandled_rejection"
+]

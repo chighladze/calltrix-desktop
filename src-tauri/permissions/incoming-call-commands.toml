@@ -1,0 +1,12 @@
+[[permission]]
+identifier = "incoming-call-commands"
+description = "Allows an incoming-call popup to read and control only its own call."
+commands.allow = [
+  "get_incoming_call_details",
+  "get_incoming_call_status",
+  "report_call_popup_lifecycle",
+  "get_answer_hotkey",
+  "answer_call",
+  "hangup_call",
+  "redirect_incoming_call",
+]
