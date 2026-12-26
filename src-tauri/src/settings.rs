@@ -15,11 +15,10 @@ mod normalization;
 mod persistence;
 
 use keychain::{
-    append_keychain_recovery_note, decode_legacy_password_for_migration,
-    delete_credential_ref_with_retry, delete_password_from_keyring_with_retry,
-    load_credential_ref_with_retry, load_password_from_keyring_with_retry,
-    prepare_keychain_recovery_log, redact_account_id, save_credential_ref_with_retry,
-    CredentialRead, KeychainRecoveryStage,
+    append_keychain_recovery_note, delete_credential_ref_with_retry,
+    delete_password_from_keyring_with_retry, load_credential_ref_with_retry,
+    load_password_from_keyring_with_retry, prepare_keychain_recovery_log, redact_account_id,
+    save_credential_ref_with_retry, CredentialRead, KeychainRecoveryStage,
 };
 #[cfg(test)]
 use keychain::{
@@ -29,8 +28,8 @@ use keychain::{
 use normalization::normalize_app_settings;
 pub(crate) use persistence::{atomic_create_private, atomic_write_private};
 use persistence::{
-    load_accounts_json_or_default, load_json_or_default, load_settings_json_or_default,
-    startup_recovery_notice, StoredAccount,
+    load_accounts_json, load_json_or_default, load_settings_json_or_default,
+    startup_recovery_notice, AccountStorage, StoredAccount,
 };
 #[cfg(not(test))]
 const KEYRING_SERVICE: &str = "com.calltrix.app";
@@ -69,6 +68,7 @@ enum CredentialAvailability {
 pub struct SettingsManager {
     settings: RwLock<AppSettings>,
     accounts: RwLock<Vec<Account>>,
+    account_writes_blocked: bool,
     credential_availability: RwLock<HashMap<String, CredentialAvailability>>,
     credential_refs: RwLock<HashMap<String, Option<String>>>,
     window_state: RwLock<WindowState>,
@@ -112,53 +112,73 @@ impl SettingsManager {
         settings = normalized_settings;
         should_resave_settings |= settings_normalized;
 
-        let (accounts, should_resave_accounts, credential_availability, credential_refs): (
+        let (accounts, account_writes_blocked, credential_availability, credential_refs): (
             Vec<Account>,
             bool,
             HashMap<String, CredentialAvailability>,
             HashMap<String, Option<String>>,
         ) = {
-            let (mut raw, accounts_corrupted) = load_accounts_json_or_default(&accounts_path);
-            // Never replace unreadable/corrupt account storage with an empty
-            // authoritative file. The journal and credential slots remain
-            // untouched until an explicit user recovery action.
-            let mut should_resave = false;
+            let loaded = persistence::preserve_legacy_account_backups(&accounts_path)
+                .and_then(|preserved| {
+                    if preserved {
+                        startup_recovery_notices.push(startup_recovery_notice(
+                            "accounts",
+                            "warning",
+                            "Old SIP account backups were moved to private account-recovery folders.",
+                            "These files may contain passwords. Keep them private and review them before sharing or moving the profile.",
+                        ));
+                    }
+                    load_accounts_json(&accounts_path)
+                })
+                .and_then(|records| {
+                    let mut raw = match records {
+                        AccountStorage::Quarantined => return Ok(None),
+                        AccountStorage::Missing => {
+                            accounts::recover_credential_transaction(None, &credential_transaction_path)?;
+                            return Ok(Some((Vec::new(), HashSet::new())));
+                        }
+                        AccountStorage::Committed(rows) => rows,
+                    };
+                    let unavailable = accounts::prepare_credentials(
+                        &mut raw,
+                        &accounts_path,
+                        &credential_transaction_path,
+                    )?;
+                    Ok(Some((raw, unavailable)))
+                });
+            // A failed read or interrupted disk migration must never turn a
+            // later add/edit into an overwrite of the original account file.
+            let (mut raw, forced_unavailable, writes_blocked) = match loaded {
+                Ok(Some((accounts, unavailable))) => (accounts, unavailable, false),
+                Ok(None) => {
+                    startup_recovery_notices.push(startup_recovery_notice(
+                        "accounts",
+                        "warning",
+                        "SIP account storage requires recovery. Preserved originals may contain passwords.",
+                        "Keep recovery folders private. Restore a trusted profile while Calltrix is closed or explicitly re-add your accounts.",
+                    ));
+                    (Vec::new(), HashSet::new(), false)
+                }
+                Err(_) => {
+                    startup_recovery_notices.push(startup_recovery_notice(
+                        "accounts",
+                        "warning",
+                        "SIP accounts are locked. Profile storage or legacy passwords could not be verified.",
+                        "Profile files may contain passwords. Keep them private. Close Calltrix, check access and retry with the original user and credential vault. If legacy passwords cannot be verified, re-enter them in a fresh profile.",
+                    ));
+                    (Vec::new(), HashSet::new(), true)
+                }
+            };
             let mut migrated = Vec::with_capacity(raw.len());
             let mut availability = HashMap::with_capacity(raw.len());
             let mut refs = HashMap::with_capacity(raw.len());
             let mut keychain_read_failed = false;
-            let mut keychain_write_failed = false;
-            let mut legacy_password_dropped = false;
-            let forced_unavailable = if accounts_corrupted {
-                HashSet::new()
-            } else {
-                accounts::recover_credential_transaction(&raw, &credential_transaction_path);
-                accounts::migrate_legacy_credential_refs(
-                    &mut raw,
-                    &accounts_path,
-                    &credential_transaction_path,
-                )
-            };
-
-            if accounts_corrupted {
-                startup_recovery_notices.push(startup_recovery_notice(
-                    "accounts",
-                    "warning",
-                    "SIP account storage was unreadable and has been quarantined.",
-                    "Re-add the account explicitly before registering; credential cleanup remains paused.",
-                ));
-            }
 
             for StoredAccount {
                 mut account,
                 mut credential_ref,
             } in raw.drain(..)
             {
-                let had_disk_password = !account.password.is_empty();
-                if had_disk_password {
-                    should_resave = true;
-                }
-
                 let binding = accounts::credential_binding(&account);
                 if forced_unavailable.contains(&account.id) {
                     account.password.clear();
@@ -177,41 +197,21 @@ impl SettingsManager {
                         account.password = password;
                         availability.insert(account.id.clone(), CredentialAvailability::Present);
                     }
-                    Ok(CredentialRead::Legacy(_)) => {
+                    Ok(CredentialRead::Legacy(_) | CredentialRead::BindingMismatch) => {
                         keychain_read_failed = true;
                         account.password.clear();
                         availability
                             .insert(account.id.clone(), CredentialAvailability::Unavailable);
                     }
                     Ok(CredentialRead::Absent) => {
-                        if had_disk_password {
-                            if decode_legacy_password_for_migration(&account.password).is_some() {
-                                keychain_write_failed = true;
-                                account.password.clear();
-                                availability.insert(
-                                    account.id.clone(),
-                                    CredentialAvailability::Unavailable,
-                                );
-                            } else {
-                                warn!(
-                                    "[settings] Legacy password format is invalid for account {}. Password was dropped.",
-                                    redact_account_id(&account.id)
-                                );
-                                legacy_password_dropped = true;
-                                account.password.clear();
-                                availability
-                                    .insert(account.id.clone(), CredentialAvailability::Absent);
-                            }
-                        } else {
-                            account.password.clear();
-                            availability.insert(account.id.clone(), CredentialAvailability::Absent);
-                        }
-                    }
-                    Ok(CredentialRead::BindingMismatch) => {
-                        keychain_read_failed = true;
                         account.password.clear();
-                        availability
-                            .insert(account.id.clone(), CredentialAvailability::Unavailable);
+                        let status = if account.has_password {
+                            keychain_read_failed = true;
+                            CredentialAvailability::Unavailable
+                        } else {
+                            CredentialAvailability::Absent
+                        };
+                        availability.insert(account.id.clone(), status);
                     }
                     Err(e) => {
                         warn!(
@@ -230,7 +230,10 @@ impl SettingsManager {
                     }
                 }
 
-                account.has_password = !account.password.is_empty();
+                // Internal account metadata records that a password is expected
+                // even when its vault slot cannot be read. Public getters report
+                // actual availability only on the clones they return.
+                account.has_password |= credential_ref.is_some() || !account.password.is_empty();
                 refs.insert(account.id.clone(), credential_ref.take());
                 migrated.push(account);
             }
@@ -243,24 +246,7 @@ impl SettingsManager {
                     "Re-enter credentials before registering affected accounts.",
                 ));
             }
-            if keychain_write_failed {
-                startup_recovery_notices.push(startup_recovery_notice(
-                    "keychain",
-                    "warning",
-                    "A legacy SIP password could not be migrated to the OS keychain.",
-                    "Re-enter credentials before registering affected accounts.",
-                ));
-            }
-            if legacy_password_dropped {
-                startup_recovery_notices.push(startup_recovery_notice(
-                    "accounts",
-                    "warning",
-                    "A legacy SIP password could not be decoded and was removed.",
-                    "Re-enter credentials before registering affected accounts.",
-                ));
-            }
-
-            (migrated, should_resave, availability, refs)
+            (migrated, writes_blocked, availability, refs)
         };
 
         let (window_state, should_resave_window_state) =
@@ -269,6 +255,7 @@ impl SettingsManager {
         let mgr = Arc::new(Self {
             settings: RwLock::new(settings),
             accounts: RwLock::new(accounts),
+            account_writes_blocked,
             credential_availability: RwLock::new(credential_availability),
             credential_refs: RwLock::new(credential_refs),
             window_state: RwLock::new(window_state),
@@ -284,15 +271,6 @@ impl SettingsManager {
             if let Err(e) = mgr.update_settings(mgr.get_settings()) {
                 warn!(
                     "[settings] Failed to persist recovered default settings: {}",
-                    e
-                );
-            }
-        }
-
-        if should_resave_accounts {
-            if let Err(e) = mgr.save_accounts() {
-                warn!(
-                    "[settings] Failed to persist account password migration state: {}",
                     e
                 );
             }

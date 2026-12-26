@@ -120,12 +120,16 @@ fn encode_credential(binding: &str, password: &str) -> AppResult<String> {
 
 fn decode_credential(stored: String, expected_binding: &str) -> CredentialRead {
     let Some(encoded) = stored.strip_prefix(CREDENTIAL_ENVELOPE_PREFIX) else {
+        if stored.is_empty() || stored.starts_with("calltrix-credential:") {
+            return CredentialRead::BindingMismatch;
+        }
         return CredentialRead::Legacy(stored);
     };
     let Ok(envelope) = serde_json::from_str::<CredentialEnvelope>(encoded) else {
         return CredentialRead::BindingMismatch;
     };
-    if envelope.v != 1 || envelope.binding_hash != expected_binding {
+    if envelope.v != 1 || envelope.password.is_empty() || envelope.binding_hash != expected_binding
+    {
         CredentialRead::BindingMismatch
     } else {
         CredentialRead::Bound(envelope.password)
@@ -502,7 +506,9 @@ fn rotate_recovery_log(log_path: &Path) -> bool {
 fn obfuscation_key() -> Vec<u8> {
     let base = std::env::var("USERNAME")
         .or_else(|_| std::env::var("USER"))
-        .unwrap_or_else(|_| "calltrix".to_string());
+        .ok()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "calltrix".to_string());
     // Stretch to 32 bytes using a simple hash mix
     let mut key = Vec::with_capacity(32);
     let bytes = base.as_bytes();
@@ -538,7 +544,11 @@ pub(super) fn decode_legacy_password_for_migration(stored: &str) -> Option<Strin
 }
 
 pub(super) fn base64_decode(s: &str) -> Option<Vec<u8>> {
-    let s: Vec<u8> = s.bytes().filter(|&b| b != b'=').collect();
+    let data = s.trim_end_matches('=');
+    let padding = s.len() - data.len();
+    if data.is_empty() || padding > 2 || (padding > 0 && !s.len().is_multiple_of(4)) {
+        return None;
+    }
     let mut out = Vec::new();
     let decode_char = |c: u8| -> Option<u8> {
         match c {
@@ -550,8 +560,11 @@ pub(super) fn base64_decode(s: &str) -> Option<Vec<u8>> {
             _ => None,
         }
     };
-    for chunk in s.chunks(4) {
-        let v: Vec<u8> = chunk.iter().filter_map(|&c| decode_char(c)).collect();
+    for chunk in data.as_bytes().chunks(4) {
+        let v = chunk
+            .iter()
+            .map(|&c| decode_char(c))
+            .collect::<Option<Vec<_>>>()?;
         if v.len() < 2 {
             return None;
         }

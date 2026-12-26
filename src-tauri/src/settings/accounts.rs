@@ -6,8 +6,9 @@ use sha2::{Digest, Sha256};
 use tracing::warn;
 
 use super::persistence::{
-    account_recovery_required, atomic_create_private, atomic_write_private,
-    clear_account_recovery_marker, harden_private_file, remove_private_file, StoredAccount,
+    account_recovery_required, account_storage_error, atomic_create_private, atomic_write_private,
+    clear_account_recovery_marker, harden_private_file, read_bounded_file, remove_private_file,
+    BoundedReadError, StoredAccount, ACCOUNT_STORAGE_MAX_BYTES,
 };
 use super::{
     append_keychain_recovery_note, delete_credential_ref_with_retry,
@@ -85,7 +86,7 @@ pub(super) fn persist_journal(
         ));
     }
     let contents = serde_json::to_vec_pretty(journal)?;
-    if path.exists() {
+    if path.try_exists()? {
         return Err(pending_credential_recovery_error());
     }
     match atomic_create_private(path, &contents) {
@@ -97,32 +98,42 @@ pub(super) fn persist_journal(
     }
 }
 
-pub(super) fn recover_credential_transaction(accounts: &[StoredAccount], journal_path: &Path) {
-    if !journal_path.exists() {
-        return;
-    }
-    if harden_private_file(journal_path).is_err() {
-        return;
-    }
-    let journal = read_bounded_journal(journal_path).and_then(|contents| {
+pub(super) fn recover_credential_transaction(
+    committed: Option<&[StoredAccount]>,
+    journal_path: &Path,
+) -> AppResult<()> {
+    let Some(file) = open_journal(journal_path)? else {
+        return Ok(());
+    };
+    let journal = read_bounded_journal(file)?.and_then(|contents| {
         let value = serde_json::from_slice::<serde_json::Value>(&contents).ok()?;
         if !journal_shape_is_exact(&value) {
             return None;
         }
-        serde_json::from_value::<CredentialTransactionJournal>(value).ok()
+        // Value collapses duplicate fields. Deserialize from the original
+        // bytes so duplicates in either the journal or a reference fail.
+        serde_json::from_slice::<CredentialTransactionJournal>(&contents).ok()
     });
     let Some(journal) = journal else {
         quarantine_invalid_journal(journal_path);
-        return;
+        return Ok(());
     };
     if !valid_journal(&journal) {
         quarantine_invalid_journal(journal_path);
-        return;
+        return Ok(());
     }
+    // A first Add can be interrupted before accounts.json ever existed.
+    // Every other operation requires the actual commit file, even if its
+    // committed contents would be an empty array after removing a last account.
+    let accounts = match committed {
+        Some(rows) => rows,
+        None if journal.operation == CredentialTransactionOperation::Add => &[],
+        None => return Err(pending_credential_recovery_error()),
+    };
     let Some(authoritative_state) = authoritative_credential_state(accounts, &journal.account_id)
     else {
         quarantine_invalid_journal(journal_path);
-        return;
+        return Ok(());
     };
     let obsolete_state = if authoritative_state == journal.expected_after {
         &journal.expected_before
@@ -130,31 +141,36 @@ pub(super) fn recover_credential_transaction(accounts: &[StoredAccount], journal
         &journal.expected_after
     } else {
         quarantine_invalid_journal(journal_path);
-        return;
+        return Ok(());
     };
     if cleanup_obsolete_state(obsolete_state, &journal.account_id).is_err() {
-        return;
+        return Ok(());
     }
     let _ = remove_private_file(journal_path);
+    Ok(())
 }
 
 fn pending_credential_recovery_error() -> AppError {
     AppError::General("A credential recovery operation is still pending".to_string())
 }
 
-fn read_bounded_journal(path: &Path) -> Option<Vec<u8>> {
-    use std::io::Read;
-
-    let file = std::fs::File::open(path).ok()?;
-    let length = file.metadata().ok()?.len();
-    if length > CREDENTIAL_JOURNAL_MAX_BYTES {
-        return None;
+fn open_journal(path: &Path) -> AppResult<Option<std::fs::File>> {
+    let file =
+        crate::profile::open_profile_file(path).map_err(|_| pending_credential_recovery_error())?;
+    if file.is_some() {
+        harden_private_file(path)?;
     }
-    let mut contents = Vec::with_capacity(length as usize);
-    file.take(CREDENTIAL_JOURNAL_MAX_BYTES.saturating_add(1))
-        .read_to_end(&mut contents)
-        .ok()?;
-    (contents.len() as u64 <= CREDENTIAL_JOURNAL_MAX_BYTES).then_some(contents)
+    Ok(file)
+}
+
+// Only invalid content may be quarantined. Access errors and short reads
+// preserve the journal and block further writes until a safe restart.
+fn read_bounded_journal(file: std::fs::File) -> AppResult<Option<Vec<u8>>> {
+    match read_bounded_file(file, CREDENTIAL_JOURNAL_MAX_BYTES) {
+        Ok(contents) => Ok(Some(contents)),
+        Err(BoundedReadError::TooLarge(_)) => Ok(None),
+        Err(BoundedReadError::Io(error)) => Err(error.into()),
+    }
 }
 
 fn journal_shape_is_exact(value: &serde_json::Value) -> bool {
@@ -212,6 +228,15 @@ fn valid_journal(journal: &CredentialTransactionJournal) -> bool {
         || uuid::Uuid::parse_str(&journal.transaction_id).is_err()
         || !valid_journal_token(&journal.account_id, 128)
         || journal.expected_before == journal.expected_after
+        // Windows treats case variants as the same vault target. An update
+        // must never qualify its authoritative credential for cleanup.
+        || matches!(
+            (&journal.expected_before, &journal.expected_after),
+            (
+                CredentialAccountState::PresentRef { credential_ref: old },
+                CredentialAccountState::PresentRef { credential_ref: new }
+            ) if old.eq_ignore_ascii_case(new)
+        )
         || !valid_credential_state(&journal.expected_before, &journal.account_id)
         || !valid_credential_state(&journal.expected_after, &journal.account_id)
     {
@@ -258,9 +283,10 @@ fn authoritative_credential_state(
 ) -> Option<CredentialAccountState> {
     let mut matches = accounts
         .iter()
-        .filter(|stored| stored.account.id == account_id);
+        .filter(|stored| stored.account.id.eq_ignore_ascii_case(account_id));
     let state = match matches.next() {
         None => CredentialAccountState::AccountAbsent,
+        Some(stored) if stored.account.id != account_id => return None,
         Some(stored) => match &stored.credential_ref {
             Some(credential_ref) => CredentialAccountState::PresentRef {
                 credential_ref: credential_ref.clone(),
@@ -322,7 +348,9 @@ pub(super) fn load_account_credential(
     match credential_ref {
         Some(reference) if valid_credential_ref(Some(reference), &account.id) => {
             match load_credential_ref_with_retry(reference, &account.id, binding)? {
-                CredentialRead::Absent => Ok(CredentialRead::BindingMismatch),
+                CredentialRead::Absent | CredentialRead::Legacy(_) => {
+                    Ok(CredentialRead::BindingMismatch)
+                }
                 value => Ok(value),
             }
         }
@@ -331,7 +359,72 @@ pub(super) fn load_account_credential(
     }
 }
 
-pub(super) fn migrate_legacy_credential_refs(
+/// A metadata write strips passwords for *every* row. Before the first such
+/// write, all disk secrets need a durable, recoverable slot. Only populate a
+/// vacant legacy slot, using its existing identity and a bound envelope. On a
+/// retry an identical slot is harmless. A conflict never authorizes replacement.
+pub(super) fn prepare_credentials(
+    accounts: &mut [StoredAccount],
+    accounts_path: &Path,
+    journal_path: &Path,
+) -> AppResult<HashSet<String>> {
+    let mut identities = HashSet::new();
+    for stored in accounts.iter() {
+        let id = &stored.account.id;
+        // Windows credential names are case-insensitive. Reject an ambiguous
+        // commit point before the journal or keychain can act on any account.
+        if !valid_journal_token(id, 128) || !identities.insert(id.to_ascii_lowercase()) {
+            return Err(account_storage_error());
+        }
+    }
+    recover_credential_transaction(Some(accounts), journal_path)?;
+    if accounts.iter().any(|row| !row.account.password.is_empty()) {
+        if journal_path.try_exists()? {
+            return Err(pending_credential_recovery_error());
+        }
+        for stored in accounts
+            .iter_mut()
+            .filter(|row| !row.account.password.is_empty())
+        {
+            let account = &mut stored.account;
+            let binding = credential_binding(account);
+            let reference = stored.credential_ref.as_deref();
+            let mut read = load_account_credential(account, reference, &binding)?;
+            // The old v1 format depends on the Windows user. Even valid UTF-8
+            // can decode to a different password after moving a profile. Only
+            // a pre-existing identity-bound vault value can confirm it.
+            if account.password.starts_with("v1:") && !matches!(read, CredentialRead::Bound(_)) {
+                return Err(account_storage_error());
+            }
+            let password = super::keychain::decode_legacy_password_for_migration(&account.password)
+                .filter(|value| !value.is_empty())
+                .ok_or_else(account_storage_error)?;
+            if matches!(read, CredentialRead::Absent) && reference.is_none() {
+                let slot = super::keychain::keyring_username(&account.id);
+                save_credential_ref_with_retry(&slot, &account.id, &binding, &password)?;
+                read = load_account_credential(account, reference, &binding)?;
+            }
+            match read {
+                CredentialRead::Bound(value) | CredentialRead::Legacy(value)
+                    if value == password => {}
+                _ => return Err(account_storage_error()),
+            }
+            account.password.clear();
+            account.has_password = true;
+        }
+        // If any slot failed, the original file is still authoritative
+        // and no mutation can run in this process. Once this write succeeds,
+        // the standard per-account journal can migrate slots independently.
+        persist_stored_accounts(accounts_path, accounts)?;
+    }
+    Ok(migrate_legacy_credential_refs(
+        accounts,
+        accounts_path,
+        journal_path,
+    ))
+}
+
+fn migrate_legacy_credential_refs(
     accounts: &mut [StoredAccount],
     accounts_path: &Path,
     journal_path: &Path,
@@ -351,14 +444,7 @@ pub(super) fn migrate_legacy_credential_refs(
         let binding = credential_binding(&account);
         let password = match load_password_from_keyring_with_retry(&account.id, &binding) {
             Ok(CredentialRead::Legacy(password) | CredentialRead::Bound(password)) => password,
-            Ok(CredentialRead::Absent) => {
-                let Some(password) =
-                    super::keychain::decode_legacy_password_for_migration(&account.password)
-                else {
-                    continue;
-                };
-                password
-            }
+            Ok(CredentialRead::Absent) => continue,
             Ok(CredentialRead::BindingMismatch) | Err(_) => {
                 unavailable.insert(account.id);
                 continue;
@@ -406,7 +492,13 @@ fn persist_stored_accounts(path: &Path, accounts: &[StoredAccount]) -> AppResult
             stored
         })
         .collect();
-    atomic_write_private(path, &serde_json::to_vec_pretty(&sanitized)?)?;
+    let contents = serde_json::to_vec_pretty(&sanitized)?;
+    if contents.len() as u64 > ACCOUNT_STORAGE_MAX_BYTES {
+        return Err(AppError::General(
+            "SIP account storage limit exceeded".to_string(),
+        ));
+    }
+    atomic_write_private(path, &contents)?;
     if let Err(error) = clear_account_recovery_marker(path) {
         warn!("[settings] Failed to clear a stale account recovery marker");
         let _ = error;
@@ -548,7 +640,7 @@ impl SettingsManager {
             if let Some(password) = payload.password.filter(|password| !password.is_empty()) {
                 acc.password = password;
             }
-            acc.has_password = !acc.password.is_empty();
+            acc.has_password |= !acc.password.is_empty();
             acc.display_name = payload.display_name;
             acc.dialing_prefix = payload.dialing_prefix;
             acc.proxy = payload.proxy;
@@ -615,6 +707,21 @@ impl SettingsManager {
             .map(account_with_password_presence)
     }
 
+    pub(crate) fn account_for_registration(&self, id: &str) -> AppResult<Option<Account>> {
+        let accounts = self.accounts.read();
+        let Some(account) = accounts.iter().find(|account| account.id == id) else {
+            return Ok(None);
+        };
+        match self.credential_availability.read().get(id) {
+            Some(CredentialAvailability::Absent | CredentialAvailability::Present) => {
+                Ok(Some(account_with_password_presence(account.clone())))
+            }
+            _ => Err(AppError::General(
+                "SIP password unavailable. Restart Calltrix or re-enter the password before connecting.".to_string(),
+            )),
+        }
+    }
+
     fn note_keychain_recovery(&self, stage: KeychainRecoveryStage) {
         append_keychain_recovery_note(&self.keychain_recovery_path, stage);
     }
@@ -636,12 +743,11 @@ impl SettingsManager {
                 account.has_password = true;
                 Ok(CredentialAvailability::Present)
             }
-            CredentialRead::Absent => {
+            CredentialRead::Absent if !account.has_password => {
                 account.password.clear();
-                account.has_password = false;
                 Ok(CredentialAvailability::Absent)
             }
-            CredentialRead::BindingMismatch => {
+            CredentialRead::Absent | CredentialRead::BindingMismatch => {
                 warn!(
                     "[settings] Keyring state remains unavailable for account {}",
                     redact_account_id(&account.id)
@@ -652,12 +758,6 @@ impl SettingsManager {
                 ))
             }
         }
-    }
-
-    pub(super) fn save_accounts(&self) -> AppResult<()> {
-        let accs = self.accounts.read();
-        let refs = self.credential_refs.read();
-        self.persist_accounts(&accs, &refs)
     }
 
     fn persist_accounts(
@@ -682,13 +782,19 @@ impl SettingsManager {
         account_id: &str,
         mutation: CredentialMutation<'_>,
     ) -> AppResult<std::collections::HashMap<String, Option<String>>> {
-        if self.credential_transaction_path.exists()
+        if self.account_writes_blocked {
+            return Err(account_storage_error());
+        }
+        if self.credential_transaction_path.try_exists()?
             && self.credential_refs.read().is_empty()
             && account_recovery_required(&self.accounts_path)
         {
+            if let Some(file) = open_journal(&self.credential_transaction_path)? {
+                let _ = read_bounded_journal(file)?;
+            }
             quarantine_invalid_journal(&self.credential_transaction_path);
         }
-        if self.credential_transaction_path.exists() {
+        if self.credential_transaction_path.try_exists()? {
             return Err(pending_credential_recovery_error());
         }
         let mut refs = self.credential_refs.read().clone();

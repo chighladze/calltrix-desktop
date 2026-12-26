@@ -77,6 +77,9 @@ fn keyring_namespace_preserves_open_source_identity() {
 #[test]
 fn legacy_base64_decoder_accepts_padding() {
     assert_eq!(base64_decode("SGVsbG8="), Some(b"Hello".to_vec()));
+    for malformed in ["", "=", "AA=A", "AA!!!", "AAAA=", "AA===", "A"] {
+        assert!(base64_decode(malformed).is_none());
+    }
 }
 
 #[test]
@@ -486,6 +489,73 @@ fn changing_authentication_binding_requires_password_reentry() {
 }
 
 #[test]
+fn missing_legacy_password_remains_required_through_edits_and_restart() {
+    let dir = create_temp_test_dir("calltrix-missing-legacy-password");
+    let seed = SettingsManager::new(&dir).unwrap();
+    let account = seed.add_account(test_account_payload(None)).unwrap();
+    drop(seed);
+    let path = dir.join("accounts.json");
+    let mut rows = serde_json::json!([account]);
+    rows[0]["hasPassword"] = true.into();
+    std::fs::write(&path, serde_json::to_vec(&rows).unwrap()).unwrap();
+
+    let assert_required = |manager: &SettingsManager| {
+        // UI availability is false even though storage still requires a secret.
+        assert!(!manager.get_account(&account.id).unwrap().has_password);
+        assert!(manager.account_for_registration(&account.id).is_err());
+        let mut changed = test_account_payload(None);
+        changed.server = "alternative.example.com".to_string();
+        assert!(manager.update_account(&account.id, changed).is_err());
+        let saved: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(saved[0]["hasPassword"], true);
+        assert_eq!(saved[0]["server"], account.server);
+        assert!(saved[0].get("credentialRef").is_none());
+        assert!(saved[0].get("password").is_none());
+    };
+    let manager = SettingsManager::new(&dir).unwrap();
+    assert_required(&manager);
+    manager.add_account(test_account_payload(None)).unwrap();
+    assert_required(&manager);
+    let mut rename = test_account_payload(Some(""));
+    rename.label = "Renamed".to_string();
+    manager.update_account(&account.id, rename).unwrap();
+    assert_required(&manager);
+    drop(manager);
+    let restarted = SettingsManager::new(&dir).unwrap();
+    assert_eq!(restarted.get_account(&account.id).unwrap().label, "Renamed");
+    assert_required(&restarted);
+    restarted
+        .update_account(
+            &account.id,
+            test_account_payload(Some("recovered-synthetic")),
+        )
+        .unwrap();
+    assert!(
+        restarted
+            .account_for_registration(&account.id)
+            .unwrap()
+            .unwrap()
+            .has_password
+    );
+    drop(restarted);
+    let restored = SettingsManager::new(&dir).unwrap();
+    assert!(
+        restored
+            .account_for_registration(&account.id)
+            .unwrap()
+            .unwrap()
+            .password
+            == "recovered-synthetic"
+    );
+    assert!(!std::fs::read_to_string(path)
+        .unwrap()
+        .contains("recovered-synthetic"));
+    restored.delete_account(&account.id).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn transient_keychain_read_failure_cannot_rebind_an_existing_secret() {
     let dir = create_temp_test_dir("calltrix-keychain-rebind-guard");
     let manager = SettingsManager::new(&dir).expect("init settings manager");
@@ -500,6 +570,7 @@ fn transient_keychain_read_failure_cannot_rebind_an_existing_secret() {
         recovered.credential_availability.read().get(&created.id),
         Some(&CredentialAvailability::Unavailable)
     );
+    assert!(recovered.account_for_registration(&created.id).is_err());
     assert!(recovered
         .get_startup_recovery_notices()
         .iter()
@@ -537,6 +608,10 @@ fn transient_keychain_read_failure_cannot_rebind_an_existing_secret() {
     assert_eq!(account.server, "sip.example.com");
     assert_eq!(account.label, "Renamed while keychain unavailable");
     assert_eq!(account.password, "original-test-secret");
+    assert!(restarted
+        .account_for_registration(&created.id)
+        .unwrap()
+        .is_some());
     restarted
         .delete_account(&created.id)
         .expect("delete test keychain secret");
@@ -639,25 +714,265 @@ fn recovery_log_append_fails_closed_when_unsafe_path_cannot_be_pruned() {
 #[test]
 fn corrupt_account_quarantine_never_copies_password_content() {
     let dir = create_temp_test_dir("calltrix-account-redacted-quarantine");
-    let secret = "synthetic-password-must-not-survive";
-    std::fs::write(
-        dir.join("accounts.json"),
-        format!(r#"[{{"id":"account-1","password":"{secret}""#),
-    )
-    .expect("seed malformed account JSON");
+    let secret = "synthetic-password-must-not-be-copied";
+    let original = format!(r#"[{{"id":"account-1","password":"{secret}""#);
+    std::fs::write(dir.join("accounts.json"), &original).expect("seed malformed account JSON");
     std::fs::write(dir.join("accounts.corrupt-old.bak"), secret).expect("seed legacy raw backup");
 
     let manager = SettingsManager::new(&dir).expect("recover corrupt accounts");
     assert!(manager.get_accounts().is_empty());
     assert!(!dir.join("accounts.corrupt-old.bak").exists());
+    assert!(!dir.join("accounts.json").exists());
+    let mut retained = 0;
     for entry in std::fs::read_dir(&dir).expect("read quarantine directory") {
         let entry = entry.expect("directory entry");
         if entry.path().is_file() {
             let contents = std::fs::read_to_string(entry.path()).expect("read text artifact");
             assert!(!contents.contains(secret));
             assert!(!contents.contains("\"password\""));
+        } else {
+            assert!(entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("account-recovery-"));
+            let mut files = std::fs::read_dir(entry.path()).expect("private recovery folder");
+            let file = files.next().unwrap().unwrap();
+            assert!(files.next().is_none());
+            let body = std::fs::read_to_string(file.path()).unwrap();
+            match file.file_name().to_str().unwrap() {
+                "accounts.json" => assert!(body == original),
+                "legacy.bak" => assert!(body == secret),
+                _ => panic!("unexpected private recovery file"),
+            }
+            #[cfg(windows)]
+            {
+                assert_protected_dacl(&entry.path());
+                assert_protected_dacl(&file.path());
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(
+                    entry.metadata().unwrap().permissions().mode() & 0o777,
+                    0o700
+                );
+                assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+            }
+            retained += 1;
         }
     }
+    assert_eq!(retained, 2);
+    let notices = manager.get_startup_recovery_notices();
+    assert_eq!(
+        notices
+            .iter()
+            .filter(|notice| {
+                notice.kind == "accounts"
+                    && (notice.action.contains("passwords") || notice.message.contains("passwords"))
+            })
+            .count(),
+        2
+    );
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn account_quarantine_failure_keeps_original_and_blocks_unrelated_writes() {
+    let dir = create_temp_test_dir("calltrix-account-preserve-failure");
+    let path = dir.join("accounts.json");
+    let original = b"{invalid";
+    std::fs::write(&path, original).unwrap();
+    std::fs::create_dir(dir.join("accounts.recovery-required.json")).unwrap();
+    let manager = SettingsManager::new(&dir).unwrap();
+    assert!(manager.get_accounts().is_empty());
+    assert!(manager.add_account(test_account_payload(None)).is_err());
+    assert_eq!(std::fs::read(path).unwrap(), original);
+    assert!(!dir.join(CREDENTIAL_TRANSACTION_FILE).exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn account_recovery_rejects_aliased_inputs() {
+    for name in [
+        "accounts.json",
+        "accounts.corrupt-old.bak",
+        CREDENTIAL_TRANSACTION_FILE,
+    ] {
+        let dir = create_temp_test_dir("calltrix-account-recovery-alias");
+        let other = dir.join("unrelated");
+        std::fs::write(&other, b"unrelated").unwrap();
+        std::fs::hard_link(&other, dir.join(name)).unwrap();
+        let manager = SettingsManager::new(&dir).unwrap();
+        assert!(manager.add_account(test_account_payload(None)).is_err());
+        assert!(dir.join(name).is_file());
+        assert!(!dir
+            .join("account-credential-transaction.invalid.redacted.json")
+            .exists());
+        assert_eq!(std::fs::read(&other).unwrap(), b"unrelated");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn short_account_read_is_an_io_error_even_if_remaining_bytes_form_valid_json() {
+    use std::io::{Seek, SeekFrom};
+    let dir = create_temp_test_dir("calltrix-account-short-read");
+    let path = dir.join("accounts.json");
+    std::fs::write(&path, b"  []").unwrap();
+    let mut file = std::fs::File::open(&path).unwrap();
+    file.seek(SeekFrom::Start(2)).unwrap();
+    assert!(matches!(
+        persistence::read_bounded_file(file, persistence::ACCOUNT_STORAGE_MAX_BYTES),
+        Err(persistence::BoundedReadError::Io(_))
+    ));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn missing_account_file_cannot_confirm_last_removal_but_committed_empty_array_can() {
+    use accounts::{CredentialAccountState as State, CredentialTransactionOperation as Op};
+    let dir = create_temp_test_dir("calltrix-missing-account-commit");
+    let path = dir.join("accounts.json");
+    let journal_path = dir.join(CREDENTIAL_TRANSACTION_FILE);
+    let manager = SettingsManager::new(&dir).unwrap();
+    let account = manager
+        .add_account(test_account_payload(Some("test-secret")))
+        .unwrap();
+    let reference = manager.credential_refs.read()[&account.id].clone().unwrap();
+    drop(manager);
+    let journal = accounts::new_credential_journal(
+        &account.id,
+        Op::Remove,
+        State::PresentRef {
+            credential_ref: reference.clone(),
+        },
+        State::AccountAbsent,
+    );
+    accounts::persist_journal(&journal_path, &journal).unwrap();
+    let original = std::fs::read(&journal_path).unwrap();
+    std::fs::rename(&path, dir.join("saved-commit")).unwrap();
+    let read_secret = || {
+        keychain::load_credential_ref_with_retry(
+            &reference,
+            &account.id,
+            &accounts::credential_binding(&account),
+        )
+        .unwrap()
+    };
+    for _ in 0..2 {
+        let locked = SettingsManager::new(&dir).unwrap();
+        assert!(locked.account_writes_blocked);
+        assert!(locked.add_account(test_account_payload(None)).is_err());
+        assert!(!path.exists());
+        assert_eq!(std::fs::read(&journal_path).unwrap(), original);
+        assert!(matches!(read_secret(), CredentialRead::Bound(_)));
+    }
+    persistence::atomic_write_private(&path, b"[]").unwrap();
+    let restarted = SettingsManager::new(&dir).unwrap();
+    assert!(!restarted.account_writes_blocked);
+    assert!(!journal_path.exists());
+    assert!(matches!(read_secret(), CredentialRead::Absent));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn duplicate_top_level_or_nested_journal_fields_cannot_authorize_vault_cleanup() {
+    use accounts::{CredentialAccountState as State, CredentialTransactionOperation as Op};
+    for field in ["accountId", "credentialRef"] {
+        let dir = create_temp_test_dir("calltrix-duplicate-journal-fields");
+        let path = dir.join(CREDENTIAL_TRANSACTION_FILE);
+        let id = uuid::Uuid::new_v4().to_string();
+        let reference = keychain::new_credential_ref(&id);
+        keychain::save_credential_ref_with_retry(&reference, &id, "test-binding", "test-value")
+            .unwrap();
+        let journal = accounts::new_credential_journal(
+            &id,
+            Op::Remove,
+            State::PresentRef {
+                credential_ref: reference.clone(),
+            },
+            State::AccountAbsent,
+        );
+        let body = serde_json::to_string(&journal).unwrap();
+        let field_name = format!(r#""{field}":"#);
+        let duplicate = body.replacen(
+            &field_name,
+            &format!(r#"{field_name}"ignored",{field_name}"#),
+            1,
+        );
+        assert_ne!(body, duplicate);
+        persistence::atomic_write_private(&dir.join("accounts.json"), b"[]").unwrap();
+        persistence::atomic_write_private(&path, duplicate.as_bytes()).unwrap();
+        let _manager = SettingsManager::new(&dir).unwrap();
+        assert!(!path.exists());
+        assert!(dir
+            .join("account-credential-transaction.invalid.redacted.json")
+            .is_file());
+        assert!(matches!(
+            keychain::load_credential_ref_with_retry(&reference, &id, "test-binding").unwrap(),
+            CredentialRead::Bound(_)
+        ));
+        keychain::delete_credential_ref_with_retry(&reference, &id).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn journal_open_failure_preserves_contents_and_locks_account_writes_until_restart() {
+    let dir = create_temp_test_dir("calltrix-journal-access-retry");
+    let path = dir.join(CREDENTIAL_TRANSACTION_FILE);
+    let id = uuid::Uuid::new_v4().to_string();
+    let reference = keychain::new_credential_ref(&id);
+    let journal = accounts::new_credential_journal(
+        &id,
+        accounts::CredentialTransactionOperation::Add,
+        accounts::CredentialAccountState::AccountAbsent,
+        accounts::CredentialAccountState::PresentRef {
+            credential_ref: reference.clone(),
+        },
+    );
+    accounts::persist_journal(&path, &journal).unwrap();
+    let original = std::fs::read(&path).unwrap();
+    keychain::save_credential_ref_with_retry(&reference, &id, "test-binding", "test-value")
+        .unwrap();
+    #[cfg(windows)]
+    let exclusive = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .unwrap()
+    };
+    #[cfg(not(windows))]
+    {
+        let mut permissions = path.metadata().unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&path, permissions).unwrap();
+    }
+    let locked = SettingsManager::new(&dir).unwrap();
+    assert!(locked.account_writes_blocked);
+    assert!(locked.add_account(test_account_payload(None)).is_err());
+    assert!(!dir
+        .join("account-credential-transaction.invalid.redacted.json")
+        .exists());
+    assert!(matches!(
+        keychain::load_credential_ref_with_retry(&reference, &id, "test-binding").unwrap(),
+        CredentialRead::Bound(_)
+    ));
+    drop(locked);
+    #[cfg(windows)]
+    drop(exclusive);
+    #[cfg(not(windows))]
+    persistence::harden_private_file(&path).unwrap();
+    assert_eq!(std::fs::read(&path).unwrap(), original);
+    let restarted = SettingsManager::new(&dir).unwrap();
+    assert!(!restarted.account_writes_blocked);
+    assert!(!path.exists());
+    assert!(matches!(
+        keychain::load_credential_ref_with_retry(&reference, &id, "test-binding").unwrap(),
+        CredentialRead::Absent
+    ));
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -811,9 +1126,12 @@ fn legacy_delete_journal_distinguishes_present_legacy_from_account_absence() {
             .expect("seed legacy live slot");
         drop(manager);
 
-        let (stored, corrupted) =
-            persistence::load_accounts_json_or_default(&dir.join("accounts.json"));
-        assert!(!corrupted);
+        let AccountStorage::Committed(stored) =
+            persistence::load_accounts_json(&dir.join("accounts.json"))
+                .expect("account storage readable")
+        else {
+            panic!("account storage must be committed")
+        };
         let journal_path = dir.join(CREDENTIAL_TRANSACTION_FILE);
         accounts::persist_journal(
             &journal_path,
@@ -832,9 +1150,9 @@ fn legacy_delete_journal_distinguishes_present_legacy_from_account_absence() {
                     .expect("serialize empty accounts"),
             )
             .expect("commit account deletion");
-            accounts::recover_credential_transaction(&[], &journal_path);
+            accounts::recover_credential_transaction(Some(&[]), &journal_path).unwrap();
         } else {
-            accounts::recover_credential_transaction(&stored, &journal_path);
+            accounts::recover_credential_transaction(Some(&stored), &journal_path).unwrap();
         }
 
         assert!(!journal_path.exists());
@@ -907,6 +1225,46 @@ fn active_credential_journal_cannot_be_overwritten_or_contradict_itself() {
 }
 
 #[test]
+fn cleanup_rejects_case_aliases_of_a_live_vault_target() {
+    use accounts::{CredentialAccountState as State, CredentialTransactionOperation as Op};
+    let dir = create_temp_test_dir("calltrix-case-sensitive-journal");
+    let manager = SettingsManager::new(&dir).unwrap();
+    let mut account = manager.add_account(test_account_payload(None)).unwrap();
+    account.id = "Account-1".to_string();
+    let path = dir.join(CREDENTIAL_TRANSACTION_FILE);
+    let slot = |suffix: &str| State::PresentRef {
+        credential_ref: format!("sip-account:Account-1:v:{suffix}"),
+    };
+    let suffix = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+    let replacement = accounts::new_credential_journal(
+        &account.id,
+        Op::Replace,
+        slot(suffix),
+        slot(&suffix.to_uppercase()),
+    );
+    assert!(accounts::persist_journal(&path, &replacement).is_err());
+    let deletion = accounts::new_credential_journal(
+        "account-1",
+        Op::Remove,
+        State::PresentLegacy,
+        State::AccountAbsent,
+    );
+    accounts::persist_journal(&path, &deletion).unwrap();
+    accounts::recover_credential_transaction(
+        Some(&[StoredAccount {
+            account,
+            credential_ref: None,
+        }]),
+        &path,
+    )
+    .unwrap();
+    assert!(dir
+        .join("account-credential-transaction.invalid.redacted.json")
+        .exists());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn cleanup_failure_keeps_journal_and_new_ref_authoritative() {
     let dir = create_temp_test_dir("calltrix-credential-cleanup-retry");
     let manager = SettingsManager::new(&dir).expect("init manager");
@@ -974,6 +1332,180 @@ fn cleanup_failure_keeps_journal_and_new_ref_authoritative() {
     second_restart
         .delete_account(&created.id)
         .expect("cleanup account");
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// Synthetic legacy input only. The production serializer always skips passwords.
+fn disk_credential_fixture(dir: &Path, second_password: &str) -> (Account, Account, Vec<u8>) {
+    let manager = SettingsManager::new(dir).unwrap();
+    let first = manager.add_account(test_account_payload(None)).unwrap();
+    let mut second_payload = test_account_payload(None);
+    second_payload.username = "1002".to_string();
+    second_payload.auth_id = "1002".to_string();
+    let second = manager.add_account(second_payload).unwrap();
+    assert!(manager
+        .account_for_registration(&first.id)
+        .unwrap()
+        .is_some());
+    drop(manager);
+    let mut rows = serde_json::json!([first, second]);
+    rows[0]["password"] = "first-synthetic".into();
+    rows[1]["password"] = second_password.into();
+    let original = serde_json::to_vec(&rows).unwrap();
+    std::fs::write(dir.join("accounts.json"), &original).unwrap();
+    (first, second, original)
+}
+
+#[test]
+fn disk_passwords_survive_second_slot_read_or_write_failure_and_retry() {
+    for operation in [KeychainOperation::Read, KeychainOperation::Write] {
+        let dir = create_temp_test_dir("calltrix-legacy-disk-retry");
+        let (first, second, original) = disk_credential_fixture(&dir, "second-synthetic");
+        let path = dir.join("accounts.json");
+        inject_keychain_failure(operation, &second.id, 3);
+        let locked = SettingsManager::new(&dir).unwrap();
+        assert!(locked.get_accounts().is_empty());
+        assert!(locked
+            .add_account(test_account_payload(Some("third")))
+            .is_err());
+        assert!(locked
+            .update_account(&first.id, test_account_payload(None))
+            .is_err());
+        assert!(locked.delete_account(&second.id).is_err());
+        assert!(std::fs::read(&path).unwrap() == original);
+        assert!(!dir.join(CREDENTIAL_TRANSACTION_FILE).exists());
+        let notices = serde_json::to_string(&locked.get_startup_recovery_notices()).unwrap();
+        assert!(!notices.contains("synthetic") && !notices.contains(&first.id));
+        assert!(notices.contains("locked"));
+        assert!(matches!(
+            keychain::load_password_from_keyring_with_retry(&first.id, &accounts::credential_binding(&first)).unwrap(),
+            CredentialRead::Bound(value) if value == "first-synthetic"
+        ));
+        drop(locked);
+
+        for _ in 0..2 {
+            let reopened = SettingsManager::new(&dir).unwrap();
+            for (account, secret) in [(&first, "first-synthetic"), (&second, "second-synthetic")] {
+                let loaded = reopened
+                    .account_for_registration(&account.id)
+                    .unwrap()
+                    .unwrap();
+                assert!(loaded.has_password && loaded.password == secret);
+                assert!(reopened.credential_refs.read()[&account.id].is_some());
+            }
+            let saved = std::fs::read_to_string(&path).unwrap();
+            assert!(!saved.contains("synthetic") && !saved.contains("\"password\""));
+            assert!(!dir.join(CREDENTIAL_TRANSACTION_FILE).exists());
+        }
+        let manager = SettingsManager::new(&dir).unwrap();
+        manager.delete_account(&first.id).unwrap();
+        manager.delete_account(&second.id).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn disk_passwords_survive_cleanup_interruption_after_first_commit() {
+    let dir = create_temp_test_dir("calltrix-legacy-disk-cleanup");
+    let (first, second, _) = disk_credential_fixture(&dir, "second-synthetic");
+    inject_keychain_failure(KeychainOperation::Delete, &first.id, 3);
+    let interrupted = SettingsManager::new(&dir).unwrap();
+    assert!(dir.join(CREDENTIAL_TRANSACTION_FILE).exists());
+    for name in ["accounts.json", CREDENTIAL_TRANSACTION_FILE] {
+        let saved = std::fs::read_to_string(dir.join(name)).unwrap();
+        assert!(!saved.contains("synthetic") && !saved.contains("\"password\""));
+    }
+    assert!(interrupted.add_account(test_account_payload(None)).is_err());
+    drop(interrupted);
+    let restarted = SettingsManager::new(&dir).unwrap();
+    assert!(!dir.join(CREDENTIAL_TRANSACTION_FILE).exists());
+    assert!(restarted.get_account(&first.id).unwrap().password == "first-synthetic");
+    assert!(restarted.get_account(&second.id).unwrap().password == "second-synthetic");
+    restarted.delete_account(&first.id).unwrap();
+    restarted.delete_account(&second.id).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn unconfirmed_user_dependent_password_never_creates_a_vault_entry_or_rewrites_source() {
+    let dir = create_temp_test_dir("calltrix-legacy-v1-recovery");
+    let (first, second, original) = disk_credential_fixture(&dir, "v1:AA==");
+    let path = dir.join("accounts.json");
+    for _ in 0..2 {
+        let manager = SettingsManager::new(&dir).unwrap();
+        assert!(manager.account_writes_blocked);
+        assert!(manager.get_accounts().is_empty());
+        assert!(manager
+            .get_startup_recovery_notices()
+            .iter()
+            .any(|notice| notice.action.contains("original user")
+                && notice.action.contains("fresh profile")));
+        assert!(manager.add_account(test_account_payload(None)).is_err());
+        assert!(std::fs::read(&path).unwrap() == original);
+        assert!(!dir.join(CREDENTIAL_TRANSACTION_FILE).exists());
+        assert!(matches!(
+            keychain::load_password_from_keyring_with_retry(
+                &second.id,
+                &accounts::credential_binding(&second)
+            )
+            .unwrap(),
+            CredentialRead::Absent
+        ));
+    }
+    keychain::delete_password_from_keyring_with_retry(&first.id).unwrap();
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn conflicting_or_invalid_disk_credentials_do_not_overwrite_existing_slots() {
+    for password in ["v1:AA!A", "second-synthetic"] {
+        let dir = create_temp_test_dir("calltrix-legacy-disk-conflict");
+        let (first, second, original) = disk_credential_fixture(&dir, password);
+        if !password.starts_with("v1:") {
+            keychain::save_legacy_password_for_test(&second.id, "different-synthetic").unwrap();
+        }
+        let manager = SettingsManager::new(&dir).unwrap();
+        assert!(manager.get_accounts().is_empty());
+        assert!(manager.add_account(test_account_payload(None)).is_err());
+        assert!(std::fs::read(dir.join("accounts.json")).unwrap() == original);
+        let actual = keychain::load_password_from_keyring_with_retry(
+            &second.id,
+            &accounts::credential_binding(&second),
+        )
+        .unwrap();
+        if password.starts_with("v1:") {
+            assert!(matches!(actual, CredentialRead::Absent));
+        } else {
+            assert!(
+                matches!(actual, CredentialRead::Legacy(value) if value == "different-synthetic")
+            );
+        }
+        keychain::delete_password_from_keyring_with_retry(&first.id).unwrap();
+        keychain::delete_password_from_keyring_with_retry(&second.id).unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[test]
+fn duplicate_account_ids_cannot_select_or_create_a_shared_legacy_slot() {
+    let dir = create_temp_test_dir("calltrix-ambiguous-account");
+    let (first, _, original) = disk_credential_fixture(&dir, "second-synthetic");
+    let mut rows: serde_json::Value = serde_json::from_slice(&original).unwrap();
+    rows[1]["id"] = first.id.to_uppercase().into();
+    let ambiguous = serde_json::to_vec(&rows).unwrap();
+    std::fs::write(dir.join("accounts.json"), &ambiguous).unwrap();
+    let locked = SettingsManager::new(&dir).unwrap();
+    assert!(locked.get_accounts().is_empty());
+    assert!(locked.add_account(test_account_payload(None)).is_err());
+    assert!(std::fs::read(dir.join("accounts.json")).unwrap() == ambiguous);
+    assert!(matches!(
+        keychain::load_password_from_keyring_with_retry(
+            &first.id,
+            &accounts::credential_binding(&first)
+        )
+        .unwrap(),
+        CredentialRead::Absent
+    ));
     let _ = std::fs::remove_dir_all(dir);
 }
 
@@ -1272,25 +1804,14 @@ fn private_settings_artifacts_use_owner_only_permissions() {
 }
 
 #[cfg(windows)]
-#[test]
-fn private_settings_file_has_a_protected_dacl_and_remains_owner_accessible() {
+fn assert_protected_dacl(path: &Path) {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Security::{
         GetFileSecurityW, GetSecurityDescriptorControl, DACL_SECURITY_INFORMATION,
         SE_DACL_PROTECTED,
     };
 
-    let dir = create_temp_test_dir("calltrix-private-windows-dacl");
-    let manager = SettingsManager::new(&dir).expect("init manager");
-    manager
-        .update_settings(AppSettings::default())
-        .expect("persist protected settings");
-    let settings_path = dir.join("settings.json");
-    let wide_path: Vec<u16> = settings_path
-        .as_os_str()
-        .encode_wide()
-        .chain(Some(0))
-        .collect();
+    let wide_path: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
     let mut required = 0u32;
     // SAFETY: the path is NUL-terminated; this first call only queries size.
     unsafe {
@@ -1323,7 +1844,18 @@ fn private_settings_file_has_a_protected_dacl_and_remains_owner_accessible() {
     };
     assert_ne!(inspected, 0, "inspect security descriptor control flags");
     assert_ne!(control & SE_DACL_PROTECTED, 0);
+}
 
+#[cfg(windows)]
+#[test]
+fn private_settings_file_has_a_protected_dacl_and_remains_owner_accessible() {
+    let dir = create_temp_test_dir("calltrix-private-windows-dacl");
+    let manager = SettingsManager::new(&dir).expect("init manager");
+    manager
+        .update_settings(AppSettings::default())
+        .expect("persist protected settings");
+    let settings_path = dir.join("settings.json");
+    assert_protected_dacl(&settings_path);
     let mut updated = manager.get_settings();
     updated.source_port = 5079;
     manager

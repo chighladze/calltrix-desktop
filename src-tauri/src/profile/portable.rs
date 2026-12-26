@@ -134,6 +134,14 @@ fn check_directory(path: &Path) -> Result<(), &'static str> {
     }
 }
 
+/// Settings recovery must reject aliases before hardening or moving a file,
+/// including legacy backups which are not on the list of active profile files.
+pub(crate) fn open_profile_file(path: &Path) -> Result<Option<File>, &'static str> {
+    inspect(path)?
+        .map(|meta| open_regular(path, &meta))
+        .transpose()
+}
+
 fn open_regular(path: &Path, meta: &Metadata) -> Result<File, &'static str> {
     if !meta.is_file() || meta.permissions().readonly() {
         return Err(STORAGE_ERROR);

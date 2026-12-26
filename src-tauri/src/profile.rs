@@ -7,6 +7,7 @@ use std::{
 use tauri::Manager;
 
 mod portable;
+pub(crate) use portable::open_profile_file;
 
 static PROFILE: OnceLock<Profile> = OnceLock::new();
 struct Profile {

@@ -51,6 +51,9 @@ folder. A missing credential requires re-entry. Replacing a credential on
 one PC changes the profile's reference, so returning to another PC can
 require re-entry again. Old vault entries can remain on the previous host.
 Deleting the folder does not clear Windows credentials.
+Older account files and retained originals can contain passwords. Protect
+the entire profile during transfer and follow the
+[account recovery precautions](../SECURITY_MODEL.md#account-recovery).
 
 ## Compatibility and migration
 

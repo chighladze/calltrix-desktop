@@ -29,8 +29,8 @@ migration, and keep passwords out of JSON, journals, logs, recovery notices,
 and corrupt-file metadata.
 
 A working-tree implementation exists for evaluation, but that does not accept
-this decision. Persistence migration and destructive removal of raw corrupt
-account backups require maintainer approval before merge or release.
+this decision. Migration, vault cleanup and retention of sensitive originals
+require maintainer approval before merge or release.
 
 ## Decision
 
@@ -77,9 +77,10 @@ For add, password replacement, authentication-binding change, or password
 removal:
 
 1. Validate the account, account ID, proposed reference, and binding.
-2. Atomically write a private cleanup journal containing only its schema
-   version, account ID, old/new references, legacy-slot flag, and
-   `cleanup_pending` phase.
+2. Atomically write a private journal with its schema version, transaction ID,
+   account ID, operation, expected states before and after the change, and
+   `cleanup_pending` phase. Each state records account absence, a legacy
+   slot or a versioned reference.
 3. For a replacement, write the bound envelope to a fresh versioned keychain
    slot. Removal uses no new slot.
 4. Atomically replace `accounts.json` with the candidate internal DTO. This is
@@ -100,6 +101,8 @@ or rewrite `accounts.json` based on journal contents.
 | Durable state | Authoritative credential | Recovery action |
 | --- | --- | --- |
 | No journal | Reference in `accounts.json` | Load only that slot and verify its envelope binding. |
+| Missing file, no recovery marker, interrupted first add | No committed account | Clean up only the uncommitted new slot of a valid add. |
+| Missing file with pending remove, replace or migration | Unknown | Keep the journal and slots. Lock account changes until recovery. |
 | Journal exists; JSON points to old reference | Old slot | Delete the uncommitted new slot, then remove the journal. |
 | Journal exists; JSON points to new reference | New slot | Delete the obsolete old or legacy slot, then remove the journal. |
 | Journal references neither committed value | None can be inferred | Quarantine redacted journal metadata, perform no keychain deletion, and fail closed. |
@@ -112,39 +115,50 @@ Credential availability has three runtime states:
 - `Unavailable`: lookup failed or the reference/envelope/binding cannot be
   trusted.
 
-Only `Absent` permits an identity edit without preserving or replacing a
-secret. `Unavailable` blocks registration and every mutation that could rebind,
-replace, or remove an unverified credential.
+Only `Absent` permits an identity edit without a replacement password. An
+account marked `hasPassword` stays unavailable when its slot is missing.
+`Unavailable` blocks registration and reuse of the unverified credential.
+The candidate permits explicit password re-entry when storage is writable.
 
 ### Private files and corruption
 
 - `accounts.json`, the cleanup journal, redacted quarantine metadata, and their
-  temporary files are private. Unix files use mode `0600`; Windows must use an
-  owner-only per-user app-data ACL with equivalent access, verified before
-  platform support is claimed.
+  temporary files are private. Unix files use mode `0600`. The Windows
+  candidate sets a protected DACL granting full access to the owner,
+  SYSTEM and Administrators. Verify the effective permissions and obtain
+  maintainer approval for that access before release.
 - Private writes use a same-directory, create-new temporary file, file sync,
   atomic replacement, final permission hardening, and parent-directory sync
   where the platform provides it.
-- A corrupt `accounts.json` is never copied into a new raw backup. Calltrix
-  emits redacted metadata only, trusts no credential reference from the corrupt
-  body, exposes no accounts for registration, and requires recovery or account
-  re-entry.
-- When `accounts.json` is corrupt, recovery does not execute even a syntactically
-  valid cleanup journal: without the commit point it cannot prove which slot is
-  obsolete. It retains all keychain slots, records only redacted journal
-  quarantine metadata, and requires explicit account recovery or re-entry.
+- Before moving a corrupt or oversized `accounts.json`, write the private
+  `accounts.recovery-required.json` marker. Move the original by rename to
+  `account-recovery-<UUID>/accounts.json`. Each historical
+  `accounts.corrupt-*.bak` moves to its own such folder as `legacy.bak`.
+  Restrict access to both the original and the directory. Read or move
+  failures lock account writes. Recovery notices warn about possible passwords.
+- When the account file is quarantined, trust no credential reference from
+  its body and expose no accounts for registration. Even a valid cleanup
+  journal cannot prove which slot is obsolete. Keep the slots and require
+  recovery or explicit account re-entry. On re-entry, quarantine a remaining
+  journal as redacted metadata before allowing the new account write.
 - A malformed, unknown-version, or contradictory journal cannot drive keychain
   deletion or change the account commit point. Recovery may retain only
   redacted quarantine metadata; orphan-slot cleanup is deferred.
-- Historical raw `accounts.corrupt-*.bak` files may contain credentials or SIP
-  identities. The proposal is to delete them and avoid creating replacements,
-  but that deletion and replacement of an active corrupt account body are
-  irreversible and require explicit human approval before the policy ships.
+- The earlier draft proposed deleting historical raw backups. The current
+  proposal preserves originals for private recovery. It creates no extra
+  raw copy and sets no automatic expiry for these folders.
 
 ### Legacy migration
 
-Migration is lazy and account-scoped rather than an all-or-nothing store
-migration. When account resolution encounters an account without
+Older files may contain passwords. Before the first sanitized rewrite, check
+every such row against the vault. For plaintext with no reference, only a
+vacant legacy slot can be populated, using a bound envelope and a read-back
+check. A user-dependent `v1:` value requires a pre-existing bound slot that
+matches both identity and decoded password. On conflict or uncertainty keep
+the original file and lock writes. A retry can reuse matching staged slots.
+
+Once the file contains no password material, migration proceeds per account
+at startup. When account resolution encounters an account without
 `credentialRef`, it loads the existing legacy live slot through the current
 keychain service identity. Readable accounts may migrate independently while an
 unavailable account remains untouched. For an eligible secret, Calltrix writes
@@ -206,14 +220,14 @@ a private journal, and explicit migration/downgrade handling.
   be unavailable while recovery is pending.
 - Operators need redacted recovery notices and bounded diagnostics; no tooling
   may enumerate or export password values.
-- Acceptance requires a human decision on migration and destructive corrupt
-  data handling. The working-tree prototype must not be treated as precedent.
+- Acceptance requires a human decision on migration, vault cleanup and
+  recovery file retention. The working-tree prototype sets no precedent.
 
 ## Security And Privacy
 
-- Passwords remain only in the OS credential store and process memory required
-  for SIP authentication. They never enter the DTO, journal, quarantine
-  metadata, logs, IPC responses, or test fixtures.
+- New passwords belong only in the OS credential store and process memory.
+  Exclude them from persisted account data, journals, quarantine metadata,
+  logs and IPC responses. Tests must use synthetic values.
 - Credential references, account IDs, and binding hashes are sensitive local
   metadata. References remain internal and must be redacted from logs and user
   diagnostics.
@@ -229,9 +243,9 @@ a private journal, and explicit migration/downgrade handling.
 - Private file permissions and ACLs require platform-specific verification. No
   new Tauri permission, network endpoint, telemetry, or external service is
   introduced by this decision.
-- Raw corrupt-backup deletion is a security-retention improvement but also an
-  irreversible destructive action. Human approval and release-note disclosure
-  are mandatory.
+- Retained originals or unverified legacy files can still contain passwords.
+  Moving a Portable profile can also move these files. Disclose the
+  [recovery precautions](../SECURITY_MODEL.md#account-recovery) before release.
 
 ## Compatibility And Migration
 
@@ -273,13 +287,14 @@ claim that any of the following currently passes:
   and contradictory or corrupt journals delete no credential.
 - Concurrency tests proving one serialized account mutation and one cleanup
   journal, including retry after keychain unavailability.
-- Corrupt-account tests proving no raw copy is created, no corrupt reference is
-  used, only redacted metadata is retained, registration remains disabled, and
-  a simultaneous journal causes no keychain deletion.
-- Human-approved destructive-policy tests for discovery and deletion of legacy
-  raw corrupt backups, including failure to delete and user-visible recovery.
+- Corrupt-account tests proving the original is preserved without copying, no
+  corrupt reference is used, registration remains disabled, and a simultaneous
+  journal causes no keychain deletion.
+- Restart tests for marker creation, discovery and movement of legacy raw
+  backups, failed moves, duplicate fields, missing commit files, incomplete
+  reads and user-visible recovery.
 - Permission tests for Unix `0600` on temporary/final/journal/quarantine files
-  and Windows owner-only ACL inheritance or enforcement.
+  and Windows DACL enforcement including recovery folders and their contents.
 - Upgrade tests for legacy live-slot and legacy disk-password cases without
   password serialization, plus downgrade bridge and password re-entry tests.
 - Log, diagnostics, IPC, and fixture scans proving that passwords, envelopes,

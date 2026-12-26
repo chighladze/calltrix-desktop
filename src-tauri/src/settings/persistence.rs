@@ -142,64 +142,72 @@ pub(super) fn load_settings_json_or_default(path: &Path) -> (AppSettings, bool) 
     }
 }
 
-pub(super) fn load_accounts_json_or_default(path: &Path) -> (Vec<StoredAccount>, bool) {
-    if !purge_legacy_account_backups(path) {
-        return (Vec::new(), true);
-    }
+pub(super) enum AccountStorage {
+    Missing,
+    // The original was preserved and the user can explicitly re-add accounts.
+    Quarantined,
+    Committed(Vec<StoredAccount>),
+}
+
+pub(super) fn load_accounts_json(path: &Path) -> AppResult<AccountStorage> {
     let recovery_marker = account_recovery_marker(path);
-    if !path.exists() {
-        if recovery_marker.exists() {
-            let _ = harden_private_file(&recovery_marker);
-            return (Vec::new(), true);
+    let Some(file) =
+        crate::profile::open_profile_file(path).map_err(|_| account_storage_error())?
+    else {
+        if recovery_marker.try_exists()? {
+            return Ok(AccountStorage::Quarantined);
         }
-        return (Vec::new(), false);
-    }
-    let bytes = match read_bounded(path, ACCOUNT_STORAGE_MAX_BYTES) {
+        return Ok(AccountStorage::Missing);
+    };
+    harden_private_file(path)?;
+    let bytes = match read_bounded_file(file, ACCOUNT_STORAGE_MAX_BYTES) {
         Ok(bytes) => bytes,
         Err(BoundedReadError::TooLarge(source_bytes)) => {
-            quarantine_account_storage(path, source_bytes, "size_limit_exceeded_redacted");
-            return (Vec::new(), true);
+            quarantine_account_storage(path, source_bytes, "size_limit_exceeded_redacted")?;
+            return Ok(AccountStorage::Quarantined);
         }
-        Err(BoundedReadError::Io(error)) => {
-            warn!("[settings] Failed to read account storage. Using defaults.");
-            let _ = error;
-            return (Vec::new(), true);
-        }
+        Err(BoundedReadError::Io(error)) => return Err(error.into()),
     };
     let source_bytes = bytes.len() as u64;
     let data = match String::from_utf8(bytes) {
         Ok(content) => content,
         Err(_) => {
-            quarantine_account_storage(path, source_bytes, "invalid_encoding_redacted");
-            return (Vec::new(), true);
+            quarantine_account_storage(path, source_bytes, "invalid_encoding_redacted")?;
+            return Ok(AccountStorage::Quarantined);
         }
     };
     match serde_json::from_str::<Vec<StoredAccount>>(&data) {
         Ok(accounts) => {
-            let _ = harden_private_file(path);
             if recovery_marker.exists() {
                 if let Err(error) = remove_private_file(&recovery_marker) {
                     warn!("[settings] Failed to clear a stale account recovery marker");
                     let _ = error;
                 }
             }
-            (accounts, false)
+            Ok(AccountStorage::Committed(accounts))
         }
         Err(error) => {
             let _ = error;
-            quarantine_account_storage(path, data.len() as u64, "invalid_json_redacted");
-            (Vec::new(), true)
+            quarantine_account_storage(path, source_bytes, "invalid_json_redacted")?;
+            Ok(AccountStorage::Quarantined)
         }
     }
 }
 
-enum BoundedReadError {
+pub(super) enum BoundedReadError {
     Io(std::io::Error),
     TooLarge(u64),
 }
 
 fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, BoundedReadError> {
     let file = std::fs::File::open(path).map_err(BoundedReadError::Io)?;
+    read_bounded_file(file, max_bytes)
+}
+
+pub(super) fn read_bounded_file(
+    file: std::fs::File,
+    max_bytes: u64,
+) -> Result<Vec<u8>, BoundedReadError> {
     let source_bytes = file.metadata().map_err(BoundedReadError::Io)?.len();
     if source_bytes > max_bytes {
         return Err(BoundedReadError::TooLarge(source_bytes));
@@ -208,14 +216,21 @@ fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, BoundedReadError
     file.take(max_bytes.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(BoundedReadError::Io)?;
-    if bytes.len() as u64 > max_bytes {
-        Err(BoundedReadError::TooLarge(bytes.len() as u64))
-    } else {
-        Ok(bytes)
+    if bytes.len() as u64 != source_bytes {
+        // A partial read can still parse as valid JSON (including an empty
+        // list). Never use an unstable snapshot to authorize vault cleanup.
+        return Err(BoundedReadError::Io(std::io::Error::other(
+            "Storage size changed during read",
+        )));
     }
+    Ok(bytes)
 }
 
-fn quarantine_account_storage(path: &Path, source_bytes: u64, reason: &'static str) {
+fn quarantine_account_storage(
+    path: &Path,
+    source_bytes: u64,
+    reason: &'static str,
+) -> AppResult<()> {
     let metadata = PrivateQuarantineMetadata {
         version: 1,
         kind: "accounts",
@@ -225,25 +240,21 @@ fn quarantine_account_storage(path: &Path, source_bytes: u64, reason: &'static s
     };
     let timestamp = crate::timestamps::recovery_stamp(jiff::Timestamp::now());
     let quarantine = path.with_file_name(format!("accounts.corrupt-{timestamp}.redacted.json"));
-    if let Ok(json) = serde_json::to_vec_pretty(&metadata) {
-        if let Err(write_error) = atomic_write_private(&quarantine, &json) {
-            warn!("[settings] Failed to write redacted account quarantine metadata");
-            let _ = write_error;
-        } else {
-            let marker = serde_json::json!({
-                "version": 1,
-                "kind": "accounts",
-                "state": "explicit_recovery_required"
-            });
-            if let Ok(marker) = serde_json::to_vec_pretty(&marker) {
-                let marker_path = account_recovery_marker(path);
-                if atomic_write_private(&marker_path, &marker).is_ok() {
-                    let _ = remove_private_file(path);
-                }
-            }
-        }
-    }
-    warn!("[settings] Corrupted account JSON detected. Sensitive body was not copied.");
+    atomic_write_private(&quarantine, &serde_json::to_vec_pretty(&metadata)?)?;
+    let marker = serde_json::json!({
+        "version": 1,
+        "kind": "accounts",
+        "state": "explicit_recovery_required"
+    });
+    // A restart must see the guard before the active file disappears. Without
+    // this guard a retained journal could authorize cleanup against an empty list.
+    atomic_write_private(
+        &account_recovery_marker(path),
+        &serde_json::to_vec_pretty(&marker)?,
+    )?;
+    preserve_account_file(path, "accounts.json")?;
+    warn!("[settings] Unreadable account storage preserved for private recovery.");
+    Ok(())
 }
 
 fn quarantine_settings_storage(path: &Path, source_bytes: u64, reason: &'static str) {
@@ -322,31 +333,53 @@ fn enforce_quarantine_retention(source_path: &Path, prefix: &str, suffix: &str, 
     }
 }
 
-fn purge_legacy_account_backups(accounts_path: &Path) -> bool {
-    let Some(parent) = accounts_path.parent() else {
-        return false;
-    };
-    if !parent.exists() {
-        return true;
+pub(super) fn account_storage_error() -> AppError {
+    AppError::General("SIP account storage requires recovery. Close Calltrix, check profile and credential storage access, then restart.".to_string())
+}
+
+// Move the original on the same volume. Never copy a credential-bearing
+// body or write into an existing (possibly redirected) recovery directory.
+fn preserve_account_file(source: &Path, name: &str) -> AppResult<()> {
+    let parent = source.parent().ok_or_else(account_storage_error)?;
+    let file = crate::profile::open_profile_file(source)
+        .map_err(|_| account_storage_error())?
+        .ok_or_else(account_storage_error)?;
+    harden_private_file(source)?;
+    drop(file);
+    let folder = parent.join(format!("account-recovery-{}", uuid::Uuid::new_v4()));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        std::fs::DirBuilder::new().mode(0o700).create(&folder)?;
     }
-    let Ok(entries) = std::fs::read_dir(parent) else {
-        return false;
-    };
-    let mut purged = true;
-    for entry in entries.flatten() {
+    #[cfg(not(unix))]
+    std::fs::create_dir(&folder)?;
+    #[cfg(windows)]
+    set_private_permissions(&folder)?;
+    std::fs::rename(source, folder.join(name))?;
+    sync_parent_directory(&folder);
+    sync_parent_directory(parent);
+    Ok(())
+}
+
+pub(super) fn preserve_legacy_account_backups(accounts_path: &Path) -> AppResult<bool> {
+    let parent = accounts_path.parent().ok_or_else(account_storage_error)?;
+    if !parent.try_exists()? {
+        return Ok(false);
+    }
+    let mut preserved = false;
+    for entry in std::fs::read_dir(parent)? {
+        let entry = entry?;
         let name = entry.file_name();
         let Some(name) = name.to_str() else {
             continue;
         };
         if name.starts_with("accounts.corrupt-") && name.ends_with(".bak") {
-            if let Err(error) = std::fs::remove_file(entry.path()) {
-                warn!("[settings] Failed to purge legacy account corruption backup");
-                let _ = error;
-                purged = false;
-            }
+            preserve_account_file(&entry.path(), "legacy.bak")?;
+            preserved = true;
         }
     }
-    purged
+    Ok(preserved)
 }
 
 fn account_recovery_marker(accounts_path: &Path) -> PathBuf {
