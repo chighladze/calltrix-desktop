@@ -46,6 +46,7 @@ describe("SipAccountForm", () => {
     expect(markup).not.toContain("automatically when the application starts");
     expect(markup).toContain('type="submit"');
     expect(markup).toContain("UDP SIP signaling and unencrypted RTP audio");
+    expect(markup).toContain("Use a trusted test network only. Calls and messages are unencrypted.");
     expect(markup).not.toContain("Outbound proxy");
     expect(markup).not.toContain("Caller ID");
     expect(markup).not.toContain("Session Timers");

@@ -15,6 +15,7 @@ import { formatSipLabel } from "../utils/sipLabel";
 interface SipAccountCardProps {
   account: Account;
   status: RegistrationStatus;
+  primaryDescriptionId?: string;
   unregisterFailureMessage?: string;
   unsupportedCapabilities: string[];
   onEdit: () => void;
@@ -101,6 +102,7 @@ function getRegistrationPresentation(
 export function SipAccountCard({
   account,
   status,
+  primaryDescriptionId,
   unregisterFailureMessage,
   unsupportedCapabilities,
   onEdit,
@@ -276,6 +278,7 @@ export function SipAccountCard({
           disabled={presentation.busy}
           aria-busy={presentation.busy}
           aria-label={`${actionLabel} for ${fullLabel}`}
+          aria-describedby={primaryDescriptionId}
           className={clsx(
             "flex h-9 w-full items-center justify-center gap-2 rounded-xl border text-xs font-semibold transition-all",
             "focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400/60 disabled:cursor-wait disabled:opacity-65",

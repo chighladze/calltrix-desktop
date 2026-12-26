@@ -7,6 +7,7 @@ import type {
   AccountFormValues,
 } from "../../utils/accountForm";
 import { MAX_DIALING_PREFIX_INPUT_CHARACTERS } from "../../utils/dialingPrefix";
+import { AlphaNetworkNotice } from "../AlphaNetworkNotice";
 import { Checkbox } from "./FormWidgets";
 
 interface SipAccountFormProps {
@@ -182,13 +183,7 @@ export function SipAccountForm({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3 pb-5 sm:px-4 sm:py-4">
         <div className="mx-auto w-full max-w-lg space-y-5">
-          <div
-            role="note"
-            className="rounded-xl border border-primary-500/25 bg-primary-500/10 px-3 py-2.5 text-[10px] leading-relaxed text-primary-100 sm:text-xs"
-          >
-            Connection support: UDP SIP signaling and unencrypted RTP audio. These options are fixed
-            in this version; use a trusted network.
-          </div>
+          <AlphaNetworkNotice />
 
           {activeRegistration && (
             <div

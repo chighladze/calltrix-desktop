@@ -343,6 +343,20 @@ it("opens the saved report for the selected call from history while SIP is offli
 });
 
 describe("CT-01 outgoing call interactions", () => {
+  it("keeps a single unencrypted label when switching between the dialer and the compact call bar", async () => {
+    await mountAt("/");
+    await placeCall("/");
+    await act(async () => { setup.resolve(1001); });
+    await emitState(1001, "connected");
+    expect(textContent(renderer!.root).match(/Unencrypted/g)).toHaveLength(1);
+    await click("Navigate /contacts");
+    expect(textContent(renderer!.root).match(/Unencrypted/g)).toHaveLength(1);
+    await click("Return to call");
+    expect(textContent(renderer!.root).match(/Unencrypted/g)).toHaveLength(1);
+    await emitState(1001, "disconnected");
+    expect(textContent(renderer!.root)).not.toContain("Unencrypted");
+  });
+
   it.each(["/", "/contacts", "/history"])("starts one controlled call from %s and offers Hang up", async (path) => {
     await mountAt(path);
     await placeCall(path, true);

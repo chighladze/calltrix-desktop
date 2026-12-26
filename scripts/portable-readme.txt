@@ -12,6 +12,12 @@ backups private and protect removable drives with encryption.
 Windows stores SIP passwords separately for your user. Be prepared to enter
 them again after moving to another PC or Windows account.
 
+Use a fresh test profile for this alpha. Older account files and private
+account-recovery-* folders in data/ may contain passwords. Protect the
+originals and any copies. Never include these files in support reports.
+If accounts are locked, close the app and retry with the original Windows
+user and credential vault. If verification fails, use a fresh profile.
+
 Keep data/portable.id with the profile. Copies with the same ID share a
 credential namespace on the same Windows account. Use one copy at a time.
 NTFS permissions can prevent another user from opening the original drive.
@@ -26,5 +32,5 @@ still in use, wait a few seconds and retry. Eject removable drives safely.
 To update, back up the whole folder, then replace the application files
 with those from the new portable archive. Keep the existing data/ folder.
 
-This alpha uses unencrypted SIP and RTP. Use a trusted network and avoid
+This alpha uses unencrypted SIP and RTP. Use a trusted test network and avoid
 sensitive calls, messages and PIN entry.

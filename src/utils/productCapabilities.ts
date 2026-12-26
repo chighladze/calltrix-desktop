@@ -1,5 +1,8 @@
 import type { DtmfMethod, SrtpMode, Transport } from "../types";
 
+export const ALPHA_NETWORK_NOTICE =
+  "Use a trusted test network only. Calls and messages are unencrypted.";
+
 export const WINDOWS_ALPHA_CAPABILITIES = {
   releasePlatform: "windows",
   sipTransports: ["udp"] as const,

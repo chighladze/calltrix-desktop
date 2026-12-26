@@ -41,6 +41,18 @@ beforeEach(() => {
 afterEach(() => { act(() => renderer?.unmount()); vi.unstubAllGlobals(); });
 
 describe("registration from account settings", () => {
+  it("shows one network warning before connecting any saved account", async () => {
+    vi.mocked(accountApi.getAll).mockResolvedValueOnce([account, { ...account, id: "second", label: "Second" }]);
+    await mount();
+    const notice = renderer.root.findByProps({ role: "note" });
+    expect(notice.children.join("")).toContain("Use a trusted test network only. Calls and messages are unencrypted.");
+    expect(notice.props.id).toBeTruthy();
+    expect(primary("Connect").props["aria-describedby"]).toBe(notice.props.id);
+    expect(renderer.root.findByProps({ "aria-label": "Connect for Second" }).props["aria-describedby"]).toBe(notice.props.id);
+    expect(primary("Connect").props.disabled).toBe(false);
+    expect(accountApi.register).not.toHaveBeenCalled();
+  });
+
   it("describes a saved active-account edit as a disconnection request", async () => {
     vi.stubGlobal("window", new EventTarget());
     vi.mocked(accountApi.update).mockResolvedValueOnce(undefined);
@@ -102,6 +114,7 @@ describe("registration from account settings", () => {
     useAccountStore.getState().updateRegistrationStatus(account.id, "unregisterFailed");
     await mount();
     const retry = primary("Retry disconnect");
+    expect(retry.props["aria-describedby"]).toBeUndefined();
     act(() => { retry.props.onClick(); retry.props.onClick(); });
     expect(primary("Disconnecting…").props.disabled).toBe(true);
     expect(JSON.stringify(renderer.toJSON())).toContain("Waiting for the SIP server to confirm");

@@ -23,6 +23,26 @@ function renderButton(
 }
 
 describe("RegistrationStatusButton", () => {
+  it("warns before connecting and retrying without adding a confirmation step", () => {
+    for (const markup of [
+      renderButton(),
+      renderButton({ status: { error: { message: "Timeout" } }, errorMessage: "Timeout" }),
+    ]) {
+      expect(markup).toContain(">Unencrypted<br/>Test network only<");
+      expect(markup).toContain("Use a trusted test network only. Calls and messages are unencrypted.");
+      expect(markup.match(/<button /g)).toHaveLength(1);
+      expect(markup).not.toContain(' disabled=""');
+    }
+  });
+
+  it("hides the connection warning when the next action cannot register", () => {
+    expect(renderButton({ status: "registered" })).not.toContain("Unencrypted");
+    expect(renderButton({ status: "unregisterFailed" })).not.toContain("Unencrypted");
+    expect(renderButton({ canToggle: false })).not.toContain("Unencrypted");
+    expect(renderButton({ pendingAction: "go-online" })).not.toContain("Unencrypted");
+    expect(renderButton({ blockedByOtherAccount: true })).not.toContain("Unencrypted");
+  });
+
   it("prioritizes the disconnection evidence in the tooltip and accessible text", () => {
     const reason = "Timed out waiting for the SIP server to confirm disconnection.";
     const fallback = registrationActionError("go-offline", "private endpoint");

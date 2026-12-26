@@ -1,4 +1,5 @@
 import { AudioVolumeRail } from "./AudioVolumeRail";
+import { CallEncryptionLabel } from "./AlphaNetworkNotice";
 import { DialerDialog } from "./DialerDialog";
 import { audioDeviceStatus, audioQualityIssueLabels } from "../utils/audioDeviceStatus";
 import { clsx } from "clsx";
@@ -67,7 +68,6 @@ interface Props {
 const PRODUCTION_VIDEO_ENABLED = WINDOWS_ALPHA_CAPABILITIES.videoCalls;
 const PRODUCTION_CONFERENCE_ENABLED = WINDOWS_ALPHA_CAPABILITIES.conferenceCalls;
 const PRODUCTION_TRANSFER_ENABLED = WINDOWS_ALPHA_CAPABILITIES.blindTransfer;
-const PRODUCTION_ENCRYPTION_INDICATOR_ENABLED = false;
 
 export function ActiveCallView({ call }: Props) {
   const [elapsed, setElapsed] = useState(0);
@@ -377,11 +377,7 @@ export function ActiveCallView({ call }: Props) {
                 {stateLabel[call.state] || call.state}
               </p>
             </div>
-            {PRODUCTION_ENCRYPTION_INDICATOR_ENABLED && call.isEncrypted && (
-              <span className="text-[10px] text-success-400 bg-success-500/10 px-1.5 py-0.5 rounded-full border border-success-500/20">
-                🔒
-              </span>
-            )}
+            {!isDisconnected && <CallEncryptionLabel />}
           </div>
 
           {/* Video panel fills available space */}
@@ -434,10 +430,10 @@ export function ActiveCallView({ call }: Props) {
             )}
           </div>
         )}
-        <div className="active-call-status w-full mt-2 min-h-[1.75rem] flex items-center justify-center">
+        <div className="active-call-status w-full mt-2 min-h-[1.75rem] flex items-center justify-center gap-2">
           <p
             className={clsx(
-              "w-full text-center text-base sm:text-lg font-medium leading-tight tabular-nums",
+              "min-w-0 text-center text-base sm:text-lg font-medium leading-tight tabular-nums",
               call.state === "connected" ? "text-accent-300 drop-shadow-[0_0_8px_rgba(232,184,48,0.5)]" :
               call.state === "onHold" ? "text-warning-400" :
               "text-surface-400",
@@ -445,12 +441,8 @@ export function ActiveCallView({ call }: Props) {
           >
             {stateLabel[call.state] || call.state}
           </p>
+          {!isDisconnected && <CallEncryptionLabel />}
         </div>
-        {PRODUCTION_ENCRYPTION_INDICATOR_ENABLED && call.isEncrypted && (
-          <span className="text-xs text-success-400 flex items-center gap-1 mt-1 bg-success-500/10 px-2 py-0.5 rounded-full border border-success-500/20">
-            🔒 Encrypted
-          </span>
-        )}
         {PRODUCTION_VIDEO_ENABLED && call.localVideoEnabled && (call.videoNegotiated || call.remoteOfferedVideo) && (
           <span
             className={clsx(

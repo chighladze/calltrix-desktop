@@ -1,6 +1,7 @@
 import { PhoneOff, X } from "lucide-react";
 import { useCallStore } from "../store/callStore";
 import { cancelOutgoingCall, hangupCall } from "../utils/outgoingCall";
+import { CallEncryptionLabel } from "./AlphaNetworkNotice";
 
 interface Props {
   showActiveCall: boolean;
@@ -70,6 +71,7 @@ export function OutgoingCallStatus({ showActiveCall, onReturnToCall }: Props) {
                 ? "Ending call..."
                 : "Return to call"}
           </button>
+          <CallEncryptionLabel />
           <button
             type="button"
             onClick={() => void hangupCall(activeCall.callId)}

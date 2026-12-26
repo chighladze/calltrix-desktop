@@ -30,6 +30,23 @@ function callInState(state: ActiveCall["state"]): ActiveCall {
 }
 
 describe("ActiveCallView dialing controls", () => {
+  it.each(["dialing", "connected", "onHold"] as const)(
+    "shows the alpha's actual media protection while %s even with a stale encryption flag",
+    (state) => {
+      const call = { ...callInState(state), isEncrypted: true };
+      const markup = renderToStaticMarkup(createElement(ActiveCallView, { call }));
+      expect(markup).toContain(">Unencrypted</span>");
+      expect(markup).not.toContain("Encrypted");
+    },
+  );
+
+  it("removes the call protection label after disconnect", () => {
+    const markup = renderToStaticMarkup(
+      createElement(ActiveCallView, { call: callInState("disconnected") }),
+    );
+    expect(markup).not.toContain("Unencrypted");
+  });
+
   it("keeps supported dialing controls and a visibly labelled End action", () => {
     const markup = renderToStaticMarkup(
       createElement(ActiveCallView, { call: callInState("dialing") }),

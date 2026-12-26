@@ -1,6 +1,7 @@
 import { ArrowLeft, Loader2, Plus } from "lucide-react";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useId, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { AlphaNetworkNotice } from "../../components/AlphaNetworkNotice";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { SipAccountCard } from "../../components/SipAccountCard";
 import { SipAccountForm } from "../../components/settings/SipAccountForm";
@@ -49,6 +50,7 @@ function emptyAccountForm(): AccountFormValues {
 }
 
 export function AccountSettingsPage() {
+  const networkNoticeId = useId();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -457,6 +459,7 @@ export function AccountSettingsPage() {
           </div>
         ) : (
           <div className="space-y-3">
+            <AlphaNetworkNotice id={networkNoticeId} />
             {accounts.map((account) => {
               const status =
                 registrationStatuses[account.id] ?? account.registrationStatus ?? "unregistered";
@@ -469,6 +472,11 @@ export function AccountSettingsPage() {
                   key={account.id}
                   account={account}
                   status={status}
+                  primaryDescriptionId={
+                    action === "go-online" && account.enabled && !requiresRemediation
+                      ? networkNoticeId
+                      : undefined
+                  }
                   unregisterFailureMessage={unregisterFailureMessages.get(account.id)}
                   unsupportedCapabilities={unsupportedCapabilities}
                   onEdit={() => handleEdit(account)}
