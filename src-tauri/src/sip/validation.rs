@@ -27,6 +27,16 @@ pub(crate) fn normalize_account_payload(payload: &mut AccountPayload) -> Result<
     Ok(())
 }
 
+// Rebinding an existing thread to a different PBX could redirect replies.
+// Password rotation, display and device preferences do not affect routing.
+pub(crate) fn changes_message_identity(current: &Account, next: &AccountPayload) -> bool {
+    !current.server.eq_ignore_ascii_case(&next.server)
+        || current.port != next.port
+        || !current.domain.eq_ignore_ascii_case(&next.domain)
+        || current.username != next.username
+        || current.auth_id != next.auth_id
+}
+
 pub(crate) fn normalize_dial_target(value: &str) -> Result<String, String> {
     let normalized: String = value
         .trim()
@@ -415,6 +425,23 @@ mod tests {
         assert!(normalize_dialing_prefix("+*9").is_err());
         assert!(normalize_dialing_prefix(&"1".repeat(MAX_DIALING_PREFIX_LEN + 1)).is_err());
         assert!(apply_dialing_prefix(&"1".repeat(MAX_DIAL_TARGET_LEN), "0").is_err());
+    }
+
+    #[test]
+    fn message_identity_survives_password_rotation_but_not_an_account_rebind() {
+        let mut next = valid_payload();
+        let mut data = serde_json::to_value(&next).unwrap();
+        data["id"] = "test".into();
+        data["password"] = "synthetic".into();
+        let current = serde_json::from_value(data).unwrap();
+        next.password = Some("rotated".into());
+        next.label = "Updated".into();
+        assert!(!changes_message_identity(&current, &next));
+        next.server = "different.invalid".into();
+        assert!(changes_message_identity(&current, &next));
+        next.server = current.server.clone();
+        next.username.push('1');
+        assert!(changes_message_identity(&current, &next));
     }
 
     #[test]

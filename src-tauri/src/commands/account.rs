@@ -22,10 +22,26 @@ pub(crate) async fn add_account(
 pub(crate) async fn update_account(
     state: State<'_, AppState>,
     id: String,
-    payload: AccountPayload,
+    mut payload: AccountPayload,
 ) -> Result<(), String> {
     validate_account_id(&id)?;
+    crate::sip::validation::normalize_account_payload(&mut payload)?;
     let _command = state.account_command_lock.lock().await;
+    let current = state
+        .settings
+        .get_account(&id)
+        .ok_or_else(account_not_found_error)?;
+    if crate::sip::validation::changes_message_identity(&current, &payload)
+        && state
+            .db
+            .has_messages_for_account(&id)
+            .map_err(|_| "Unable to verify account history".to_string())?
+    {
+        return Err(
+            "This account has messages. Add a new account for a different server or SIP identity."
+                .to_string(),
+        );
+    }
     state
         .settings
         .update_account(&id, payload)
@@ -62,7 +78,8 @@ pub(crate) async fn register_account(state: State<'_, AppState>, id: String) -> 
     let _command = state.account_command_lock.lock().await;
     let account = state
         .settings
-        .get_account(&id)
+        .account_for_registration(&id)
+        .map_err(|error| error.to_string())?
         .ok_or_else(account_not_found_error)?;
     start_account_runtime(&state.sip, &account, &state.notes_window_shutdown_started).await
 }

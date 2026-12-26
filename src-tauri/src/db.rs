@@ -33,6 +33,27 @@ const MAX_STORED_INCOMING_MESSAGE_BYTES_PER_ACCOUNT: u64 = 64 * 1024 * 1024;
 pub(crate) const MAX_STORED_OPERATOR_NOTES: u64 = 500;
 const MAX_STORED_OPERATOR_NOTE_BODY_BYTES: u64 = 8 * 1024 * 1024;
 
+// The original thread key dropped punctuation and ignored the account. Use
+// a length prefix so legacy identifiers and SIP users can contain separators.
+pub(crate) fn message_thread_id(account: &str, remote: &str) -> String {
+    format!("thread:v2:{}:{account}{remote}", account.len())
+}
+
+fn message_thread_identity(id: &str) -> AppResult<(&str, &str)> {
+    let invalid = || AppError::InvalidArgument("Invalid message thread".into());
+    let (len, pair) = id
+        .strip_prefix("thread:v2:")
+        .and_then(|id| id.split_once(':'))
+        .ok_or_else(invalid)?;
+    let (account, remote) = pair
+        .split_at_checked(len.parse().map_err(|_| invalid())?)
+        .ok_or_else(invalid)?;
+    if message_thread_id(account, remote) != id {
+        return Err(invalid());
+    }
+    Ok((account, remote))
+}
+
 fn incoming_message_fits_storage_quota(
     stored_count: u64,
     stored_bytes: u64,
@@ -278,6 +299,12 @@ impl Database {
             ",
         )?;
         Self::run_migrations(&conn)?;
+        // A process-local dispatch claim cannot survive a restart. Never
+        // resend it automatically, since the previous send may have landed.
+        conn.execute(
+            "UPDATE messages SET status = 'failed' WHERE direction = 'outgoing' AND status = 'pending'",
+            [],
+        )?;
         Self::prune_my_day_sessions(
             &conn,
             retention_cutoff(jiff::Timestamp::now().as_millisecond()),
@@ -1174,12 +1201,7 @@ impl Database {
         let transaction = conn.transaction()?;
         // Tables are already created in init_tables() — no need to repeat here.
 
-        let thread_id = format!(
-            "thread_{}",
-            event
-                .remote_number
-                .replace(|c: char| !c.is_alphanumeric(), "_")
-        );
+        let thread_id = message_thread_id(&event.account_id, &event.remote_number);
 
         let already_stored = transaction.query_row(
             "SELECT EXISTS(SELECT 1 FROM messages WHERE id = ?1)",
@@ -1214,7 +1236,8 @@ impl Database {
         )?;
         debug_assert_eq!(inserted, 1);
 
-        // Update or create thread
+        // Maintain the single-owner legacy cache for compatibility. Its
+        // UNIQUE(remote_number) index cannot represent multiple accounts.
         let short_content: String = event.content.chars().take(100).collect();
         transaction.execute(
             "INSERT INTO message_threads (id, remote_number, remote_name, last_message, last_timestamp, unread_count, account_id)
@@ -1223,7 +1246,8 @@ impl Database {
                  last_message = excluded.last_message,
                  last_timestamp = excluded.last_timestamp,
                  unread_count = unread_count + 1,
-                 remote_name = CASE WHEN excluded.remote_name != '' THEN excluded.remote_name ELSE remote_name END",
+                 remote_name = CASE WHEN excluded.remote_name != '' THEN excluded.remote_name ELSE remote_name END
+             WHERE message_threads.account_id = excluded.account_id",
             params![thread_id, event.remote_number, event.remote_name, short_content, event.timestamp, event.account_id],
         )?;
 
@@ -1232,12 +1256,9 @@ impl Database {
     }
 
     pub fn store_outgoing_message(&self, msg: &Message) -> AppResult<()> {
-        let conn = self.conn.lock();
-        let thread_id = format!(
-            "thread_{}",
-            msg.remote_number
-                .replace(|c: char| !c.is_alphanumeric(), "_")
-        );
+        let mut conn = self.conn.lock();
+        let transaction = conn.transaction()?;
+        let thread_id = message_thread_id(&msg.account_id, &msg.remote_number);
         let direction = match msg.direction {
             MessageDirection::Outgoing => "outgoing",
             MessageDirection::Incoming => "incoming",
@@ -1249,77 +1270,107 @@ impl Database {
             MessageStatus::Failed => "failed",
         };
 
-        conn.execute(
+        transaction.execute(
             "INSERT INTO messages (id, thread_id, remote_number, remote_name, direction, content, timestamp, status, account_id, is_read)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 1)",
             params![msg.id, thread_id, msg.remote_number, msg.remote_name, direction, msg.content, msg.timestamp, status, msg.account_id],
         )?;
 
         let short_content: String = msg.content.chars().take(100).collect();
-        conn.execute(
+        transaction.execute(
             "INSERT INTO message_threads (id, remote_number, remote_name, last_message, last_timestamp, unread_count, account_id)
              VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6)
              ON CONFLICT(remote_number) DO UPDATE SET
                  last_message = excluded.last_message,
-                 last_timestamp = excluded.last_timestamp",
+                 last_timestamp = excluded.last_timestamp
+             WHERE message_threads.account_id = excluded.account_id",
             params![thread_id, msg.remote_number, msg.remote_name, short_content, msg.timestamp, msg.account_id],
         )?;
 
+        transaction.commit()?;
         Ok(())
     }
 
     pub fn get_messages(&self, thread_id: &str, limit: Option<u32>) -> AppResult<Vec<Message>> {
+        let (account, remote) = message_thread_identity(thread_id)?;
         let conn = self.conn.lock();
         let limit_val = limit.unwrap_or(100);
         let mut stmt = conn.prepare(
-            "SELECT id, thread_id, remote_number, remote_name, direction, content, timestamp, status, account_id
-             FROM messages WHERE thread_id = ?1 ORDER BY timestamp ASC LIMIT ?2",
+            "SELECT id, remote_number, remote_name, direction, content, timestamp, status, account_id
+             FROM messages WHERE account_id = ?1 AND remote_number = ?2
+             ORDER BY timestamp DESC, rowid DESC LIMIT ?3",
         )?;
-        let messages = stmt
-            .query_map(params![thread_id, limit_val], |row| {
-                let dir: String = row.get(4)?;
-                let status: String = row.get(7)?;
+        let mut messages = stmt
+            .query_map(params![account, remote, limit_val], |row| {
+                let dir: String = row.get(3)?;
+                let status: String = row.get(6)?;
                 Ok(Message {
                     id: row.get(0)?,
-                    thread_id: row.get(1)?,
-                    remote_number: row.get(2)?,
-                    remote_name: row.get(3)?,
+                    thread_id: thread_id.to_string(),
+                    remote_number: row.get(1)?,
+                    remote_name: row.get(2)?,
                     direction: if dir == "outgoing" {
                         MessageDirection::Outgoing
                     } else {
                         MessageDirection::Incoming
                     },
-                    content: row.get(5)?,
-                    timestamp: row.get(6)?,
+                    content: row.get(4)?,
+                    timestamp: row.get(5)?,
                     status: match status.as_str() {
                         "pending" => MessageStatus::Pending,
                         "sent" => MessageStatus::Sent,
                         "delivered" => MessageStatus::Delivered,
                         _ => MessageStatus::Failed,
                     },
-                    account_id: row.get(8)?,
+                    account_id: row.get(7)?,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
+        messages.reverse();
         Ok(messages)
+    }
+
+    pub(crate) fn has_messages_for_account(&self, account_id: &str) -> AppResult<bool> {
+        let conn = self.conn.lock();
+        Ok(conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM messages WHERE account_id = ?1)",
+            params![account_id],
+            |row| row.get(0),
+        )?)
     }
 
     pub fn get_message_threads(&self) -> AppResult<Vec<MessageThread>> {
         let conn = self.conn.lock();
+        // Project even old, mixed histories from the original message rows.
+        // No account is inferred from the last sender or persisted thread ID.
         let mut stmt = conn.prepare(
-            "SELECT id, remote_number, remote_name, last_message, last_timestamp, unread_count, account_id
-             FROM message_threads ORDER BY last_timestamp DESC",
+            "WITH threads AS (
+                SELECT account_id, remote_number, substr(content, 1, 100) AS preview, timestamp,
+                       FIRST_VALUE(remote_name) OVER (
+                           PARTITION BY account_id, remote_number
+                           ORDER BY remote_name = '', timestamp DESC, rowid DESC
+                       ) AS name,
+                       SUM(is_read = 0) OVER (PARTITION BY account_id, remote_number) AS unread,
+                       ROW_NUMBER() OVER (
+                           PARTITION BY account_id, remote_number ORDER BY timestamp DESC, rowid DESC
+                       ) AS position
+                FROM messages
+             )
+             SELECT account_id, remote_number, name, preview, timestamp, unread
+             FROM threads WHERE position = 1 ORDER BY timestamp DESC, account_id, remote_number",
         )?;
         let threads = stmt
             .query_map([], |row| {
+                let account_id: String = row.get(0)?;
+                let remote_number: String = row.get(1)?;
                 Ok(MessageThread {
-                    id: row.get(0)?,
-                    remote_number: row.get(1)?,
+                    id: message_thread_id(&account_id, &remote_number),
+                    remote_number,
                     remote_name: row.get(2)?,
                     last_message: row.get(3)?,
                     last_timestamp: row.get(4)?,
                     unread_count: row.get(5)?,
-                    account_id: row.get(6)?,
+                    account_id,
                 })
             })?
             .collect::<Result<Vec<_>, _>>()?;
@@ -1327,35 +1378,63 @@ impl Database {
     }
 
     pub fn delete_message_thread(&self, thread_id: &str) -> AppResult<()> {
-        let conn = self.conn.lock();
-        conn.execute(
-            "DELETE FROM messages WHERE thread_id = ?1",
-            params![thread_id],
+        let (account, remote) = message_thread_identity(thread_id)?;
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "DELETE FROM messages WHERE account_id = ?1 AND remote_number = ?2",
+            params![account, remote],
         )?;
-        conn.execute(
-            "DELETE FROM message_threads WHERE id = ?1",
-            params![thread_id],
+        // A legacy preview may contain text from either side of an old
+        // merged thread. Invalidate it without touching any other messages.
+        tx.execute(
+            "DELETE FROM message_threads WHERE remote_number = ?1 AND (account_id = ?2 OR id NOT LIKE 'thread:v2:%')",
+            params![remote, account],
         )?;
+        tx.commit()?;
         Ok(())
     }
 
     pub fn mark_messages_read(&self, thread_id: &str) -> AppResult<()> {
-        let conn = self.conn.lock();
-        conn.execute(
-            "UPDATE messages SET is_read = 1 WHERE thread_id = ?1",
-            params![thread_id],
+        let (account, remote) = message_thread_identity(thread_id)?;
+        let mut conn = self.conn.lock();
+        let tx = conn.transaction()?;
+        tx.execute(
+            "UPDATE messages SET is_read = 1 WHERE account_id = ?1 AND remote_number = ?2",
+            params![account, remote],
         )?;
-        conn.execute(
-            "UPDATE message_threads SET unread_count = 0 WHERE id = ?1",
-            params![thread_id],
+        tx.execute(
+            "UPDATE message_threads SET unread_count = 0 WHERE account_id = ?1 AND remote_number = ?2",
+            params![account, remote],
         )?;
+        tx.commit()?;
         Ok(())
+    }
+
+    pub(crate) fn claim_message_retry(
+        &self,
+        id: &str,
+        account: &str,
+        remote: &str,
+        content: &str,
+    ) -> AppResult<bool> {
+        // Equality and the failure-to-pending transition must be atomic.
+        // A second retry cannot claim the same row before the first settles.
+        Ok(self.conn.lock().execute(
+            "UPDATE messages SET status = 'pending'
+             WHERE id = ?1 AND account_id = ?2 AND remote_number = ?3 AND content = ?4
+               AND direction = 'outgoing' AND status = 'failed'",
+            params![id, account, remote, content],
+        )? == 1)
     }
 
     pub fn update_message_status(&self, message_id: &str, status: &str) -> AppResult<()> {
         let conn = self.conn.lock();
+        // An immediate final response can arrive before send returns. A
+        // later 'sent' bookkeeping write must never erase that final result.
         conn.execute(
-            "UPDATE messages SET status = ?1 WHERE id = ?2",
+            "UPDATE messages SET status = ?1
+             WHERE id = ?2 AND direction = 'outgoing' AND status IN ('pending', 'sent')",
             params![status, message_id],
         )?;
         Ok(())
@@ -1525,6 +1604,8 @@ mod migration_tests {
             db.store_incoming_message(&event).unwrap(),
             IncomingMessageStoreOutcome::AlreadyExists
         );
+        assert!(db.has_messages_for_account(&event.account_id).unwrap());
+        assert!(!db.has_messages_for_account("other").unwrap());
 
         let conn = db.conn.lock();
         let message_count: i64 = conn
@@ -1544,6 +1625,152 @@ mod migration_tests {
         assert_eq!(message_count, 1);
         assert_eq!(unread_count, 1);
         drop(conn);
+        drop(db);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn outgoing_message(id: &str, account: &str, remote: &str) -> Message {
+        Message {
+            id: id.into(),
+            thread_id: message_thread_id(account, remote),
+            remote_number: remote.into(),
+            remote_name: String::new(),
+            direction: MessageDirection::Outgoing,
+            content: "synthetic outgoing".into(),
+            timestamp: "2026-01-02T03:04:06Z".into(),
+            status: MessageStatus::Pending,
+            account_id: account.into(),
+        }
+    }
+
+    #[test]
+    fn message_threads_separate_legacy_mixed_accounts_and_punctuation_on_every_operation() {
+        let db = Database::open(&PathBuf::from(":memory:")).unwrap();
+        for (id, account, remote) in [
+            ("one", "a", "*42"),
+            ("two", "b", "*42"),
+            ("three", "a", "#42"),
+        ] {
+            let event = IncomingMessageEvent {
+                id: id.into(),
+                remote_number: remote.into(),
+                remote_name: format!("Caller {id}"),
+                content: format!("Incoming {id}"),
+                timestamp: "2026-01-02T03:04:05Z".into(),
+                account_id: account.into(),
+            };
+            db.store_incoming_message(&event).unwrap();
+        }
+        // Old clients could collapse these three identities to the same ID.
+        db.conn
+            .lock()
+            .execute("UPDATE messages SET thread_id = 'thread__42'", [])
+            .unwrap();
+        db.store_outgoing_message(&outgoing_message("four", "a", "*42"))
+            .unwrap();
+        let threads = db.get_message_threads().unwrap();
+        assert_eq!(threads.len(), 3);
+        let first = &threads[0];
+        assert_eq!(first.id, message_thread_id("a", "*42"));
+        assert_eq!(first.remote_name, "Caller one");
+        assert_eq!(first.last_message, "synthetic outgoing");
+        assert_eq!(first.unread_count, 1);
+        let history = db.get_messages(&first.id, None).unwrap();
+        assert_eq!(
+            history
+                .iter()
+                .map(|row| row.id.as_str())
+                .collect::<Vec<_>>(),
+            ["one", "four"]
+        );
+        assert!(history
+            .iter()
+            .all(|row| row.thread_id == first.id && row.account_id == "a"));
+        assert_eq!(db.get_messages(&first.id, Some(1)).unwrap()[0].id, "four");
+        assert!(db.delete_message_thread("thread__42").is_err());
+        assert!(db.mark_messages_read("thread:v2:1:é").is_err());
+        db.mark_messages_read(&first.id).unwrap();
+        for thread in db.get_message_threads().unwrap() {
+            assert_eq!(thread.unread_count, u32::from(thread.id != first.id));
+        }
+        db.delete_message_thread(&first.id).unwrap();
+        let remaining = db.get_message_threads().unwrap();
+        assert_eq!(remaining.len(), 2);
+        assert!(remaining.iter().all(|thread| thread.unread_count == 1));
+        assert_eq!(
+            db.get_messages(&message_thread_id("b", "*42"), None)
+                .unwrap()[0]
+                .id,
+            "two"
+        );
+        assert_eq!(
+            db.get_messages(&message_thread_id("a", "#42"), None)
+                .unwrap()[0]
+                .id,
+            "three"
+        );
+    }
+
+    #[test]
+    fn message_retry_claim_requires_exact_failed_outgoing_row_and_preserves_fast_responses() {
+        let db = Database::open(&PathBuf::from(":memory:")).unwrap();
+        let msg = outgoing_message("retry", "a", "42");
+        db.store_outgoing_message(&msg).unwrap();
+        let claim = || {
+            db.claim_message_retry("retry", "a", "42", &msg.content)
+                .unwrap()
+        };
+        assert!(!claim());
+        db.update_message_status(&msg.id, "failed").unwrap();
+        db.update_message_status(&msg.id, "sent").unwrap();
+        for (id, account, number, content) in [
+            ("missing", "a", "42", msg.content.as_str()),
+            ("retry", "b", "42", &msg.content),
+            ("retry", "a", "43", &msg.content),
+            ("retry", "a", "42", "substituted"),
+        ] {
+            assert!(!db
+                .claim_message_retry(id, account, number, content)
+                .unwrap());
+        }
+        std::thread::scope(|scope| {
+            let first = scope.spawn(claim);
+            let second = scope.spawn(claim);
+            assert_ne!(first.join().unwrap(), second.join().unwrap());
+        });
+        db.update_message_status(&msg.id, "failed").unwrap();
+        assert!(claim());
+        db.update_message_status(&msg.id, "delivered").unwrap();
+        db.update_message_status(&msg.id, "sent").unwrap();
+        assert!(!claim());
+        let history = db.get_messages(&msg.thread_id, None).unwrap();
+        assert_eq!(history.len(), 1);
+        assert_eq!(history[0].status, MessageStatus::Delivered);
+        db.conn
+            .lock()
+            .execute(
+                "UPDATE messages SET direction = 'incoming', status = 'failed' WHERE id = 'retry'",
+                [],
+            )
+            .unwrap();
+        assert!(!claim());
+    }
+
+    #[test]
+    fn message_restart_releases_only_unfinished_local_dispatches() {
+        let dir = unique_temp_dir("calltrix-message-restart");
+        let path = dir.join("calltrix.db");
+        let db = Database::open(&path).unwrap();
+        let pending = outgoing_message("pending", "a", "42");
+        db.store_outgoing_message(&pending).unwrap();
+        db.store_outgoing_message(&outgoing_message("sent", "a", "42"))
+            .unwrap();
+        db.update_message_status("sent", "sent").unwrap();
+        drop(db);
+        let db = Database::open(&path).unwrap();
+        let history = db.get_messages(&pending.thread_id, None).unwrap();
+        assert_eq!(history[0].status, MessageStatus::Failed);
+        assert_eq!(history[1].status, MessageStatus::Sent);
         drop(db);
         let _ = std::fs::remove_dir_all(dir);
     }

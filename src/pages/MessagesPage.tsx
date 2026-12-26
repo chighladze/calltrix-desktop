@@ -1,11 +1,48 @@
 import { listen } from "@tauri-apps/api/event";
 import { ArrowLeft, MessageCircle, Plus, RefreshCw, Send, User, X } from "lucide-react";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { ContextMenu, type MenuItem } from "../components/ContextMenu";
 import { useAccountStore } from "../store/accountStore";
-import type { Message, MessageStatus, MessageThread } from "../types";
+import type { Account, IncomingMessageEvent, Message, MessageStatus, MessageThread } from "../types";
 import { messageApi } from "../utils/api";
+
+type SenderIdentity = Pick<Account, "id" | "server" | "port" | "domain" | "username">;
+
+function selectedSender(): SenderIdentity | null {
+  const { accounts, selectedAccountId } = useAccountStore.getState();
+  const selected = accounts.find(account => account.id === selectedAccountId);
+  if (!selected) return null;
+  const { id, server, port, domain, username } = selected;
+  return { id, server, port, domain, username };
+}
+
+function senderIssue(accountId: string | null, state: ReturnType<typeof useAccountStore.getState>, draft: SenderIdentity | null) {
+  const account = state.accounts.find(account => account.id === accountId);
+  if (!accountId || !account?.enabled) {
+    return "Select an enabled SIP account and start a new message.";
+  }
+  if (draft && (account.server !== draft.server || account.port !== draft.port ||
+    account.domain !== draft.domain || account.username !== draft.username)) {
+    return "SIP account changed. Verify the number and start a new message.";
+  }
+  if (state.switchingAccountIds.length > 0 || state.pendingRegistrationActions.has(accountId)) {
+    return "Wait for the SIP account change to finish.";
+  }
+  if (accountId !== state.selectedAccountId || state.registrationStatuses[accountId] !== "registered") {
+    return "Select this SIP account and go online to send messages.";
+  }
+  return null;
+}
+
+function canonicalTarget(value: string) {
+  return value.length <= 64 && value.trim() === value && /^(?:\+[0-9]+|[0-9*#]+)$/.test(value);
+}
+
+function belongsToThread(msg: Message, thread: MessageThread) {
+  return msg.threadId === thread.id && msg.accountId === thread.accountId &&
+    msg.remoteNumber === thread.remoteNumber;
+}
 
 export function MessagesPage() {
   const location = useLocation();
@@ -14,183 +51,184 @@ export function MessagesPage() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [newMessage, setNewMessage] = useState("");
   const [composing, setComposing] = useState(false);
+  const [composeAccount, setComposeAccount] = useState<SenderIdentity | null>(null);
   const [composeNumber, setComposeNumber] = useState("");
   const [composeMessage, setComposeMessage] = useState("");
   const [sendError, setSendError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const { accounts, selectedAccountId } = useAccountStore();
+  const [loadError, setLoadError] = useState(false);
+  const [messageState, setMessageState] = useState<"loading" | "ready" | "error">("loading");
+  const [sending, setSending] = useState(false);
+  const accountState = useAccountStore();
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const lastComposePrefillRef = useRef<string | null>(null);
-  const selectedThreadId = selectedThread?.id;
+  const active = useRef<MessageThread | null>(null);
+  const view = useRef(0);
+  const threadRead = useRef(0);
+  const messageRead = useRef(0);
+  const inFlight = useRef(false);
 
-  useEffect(() => {
-    loadThreads();
+  const invalidateView = useCallback(() => {
+    ++view.current;
+    ++messageRead.current;
+  }, []);
 
-    // Real-time updates: refresh on new incoming message
-    let unlisten: (() => void) | null = null;
-    listen<{ remoteNumber: string }>("sip-incoming-message", (event) => {
-      loadThreads();
-      // If the active thread matches the sender, also reload messages
-      setSelectedThread((current) => {
-        if (current && current.remoteNumber === event.payload.remoteNumber) {
-          loadMessages(current.id);
-        }
-        return current;
-      });
-    }).then((fn) => { unlisten = fn; }).catch(console.error);
+  const openView = useCallback((thread: MessageThread | null, prefill?: string) => {
+    invalidateView();
+    active.current = thread;
+    setSelectedThread(thread);
+    setMessages([]);
+    setMessageState("loading");
+    setNewMessage("");
+    setSendError(null);
+    setComposing(prefill !== undefined);
+    setComposeAccount(prefill === undefined ? null : selectedSender());
+    setComposeNumber(prefill ?? "");
+    setComposeMessage("");
+  }, [invalidateView]);
 
-    // Real-time delivery status updates
-    let unlistenStatus: (() => void) | null = null;
-    listen<{ id: string; status: MessageStatus }>("sip-message-status", (event) => {
-      setMessages((prev) =>
-        prev.map((m) =>
-          m.id === event.payload.id ? { ...m, status: event.payload.status } : m
-        )
-      );
-    }).then((fn) => { unlistenStatus = fn; }).catch(console.error);
+  const loadThreads = useCallback(async () => {
+    const read = ++threadRead.current;
+    try {
+      const data = await messageApi.getThreads();
+      if (read !== threadRead.current) return [];
+      setThreads(data);
+      setLoadError(false);
+      return data;
+    } catch {
+      if (read === threadRead.current) setLoadError(true);
+      return [];
+    } finally {
+      if (read === threadRead.current) setLoading(false);
+    }
+  }, []);
 
-    return () => { unlisten?.(); unlistenStatus?.(); };
+  const loadMessages = useCallback(async (thread: MessageThread) => {
+    if (active.current !== thread) return;
+    const read = ++messageRead.current;
+    try {
+      const data = await messageApi.getMessages(thread.id, 100);
+      if (read !== messageRead.current) return;
+      setMessages(data);
+      setMessageState("ready");
+    } catch {
+      if (read === messageRead.current) setMessageState("error");
+    }
   }, []);
 
   useEffect(() => {
-    if (selectedThreadId) {
-      loadMessages(selectedThreadId);
-      messageApi.markRead(selectedThreadId).catch(console.error);
+    void loadThreads();
+    let disposed = false;
+    const subscriptions = [
+      listen<IncomingMessageEvent>("sip-incoming-message", ({ payload }) => {
+        if (disposed) return;
+        void loadThreads();
+        const thread = active.current;
+        if (thread && thread.remoteNumber === payload.remoteNumber && thread.accountId === payload.accountId) {
+          void loadMessages(thread);
+        }
+      }),
+      listen<{ id: string; status: MessageStatus }>("sip-message-status", ({ payload }) => {
+        if (disposed) return;
+        setMessages(prev => prev.map(m => m.id === payload.id ? { ...m, status: payload.status } : m));
+        // Reconcile a read that may have begun before the delivery event.
+        if (active.current) void loadMessages(active.current);
+      }),
+    ];
+    for (const subscription of subscriptions) {
+      subscription.catch(() => { if (!disposed) setLoadError(true); });
     }
-  }, [selectedThreadId]);
+    return () => {
+      disposed = true;
+      invalidateView();
+      for (const subscription of subscriptions) void subscription.then(unlisten => unlisten(), () => {});
+    };
+  }, [invalidateView, loadThreads, loadMessages]);
+
+  useEffect(() => {
+    if (selectedThread) {
+      void loadMessages(selectedThread);
+      void messageApi.markRead(selectedThread.id).catch(() => {});
+    }
+  }, [selectedThread, loadMessages]);
 
   useEffect(() => {
     const number = new URLSearchParams(location.search).get("number")?.trim() ?? "";
     if (!number || lastComposePrefillRef.current === number) return;
-
     lastComposePrefillRef.current = number;
-    setComposing(true);
-    setSelectedThread(null);
-    setMessages([]);
-    setComposeNumber(number);
-    setComposeMessage("");
-    setSendError(null);
-  }, [location.search]);
+    openView(null, number);
+  }, [location.search, openView]);
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  async function loadThreads() {
-    try {
-      const data = await messageApi.getThreads();
-      setThreads(data);
-      return data;
-    } catch (err) {
-      console.error("Failed to load threads:", err);
-      return [];
-    } finally {
-      setLoading(false);
-    }
-  }
+  const sender = composeAccount?.id ?? selectedThread?.accountId ?? null;
+  const accountLabel = accountState.accounts.find(account => account.id === sender)?.label;
+  const unsafeThread = selectedThread && (
+    !canonicalTarget(selectedThread.remoteNumber) || messages.some(msg => !belongsToThread(msg, selectedThread)) ||
+    !threads.some(thread => thread.id === selectedThread.id &&
+      thread.remoteNumber === selectedThread.remoteNumber && thread.accountId === selectedThread.accountId)
+  );
+  const issue = unsafeThread
+    ? "Verify the number and start a new message."
+    : senderIssue(sender, accountState, composeAccount);
+  const blocked = sending || !!issue || (!composing && messageState !== "ready");
 
-  async function loadMessages(threadId: string) {
-    try {
-      const data = await messageApi.getMessages(threadId, 100);
-      setMessages(data);
-    } catch (err) {
-      console.error("Failed to load messages:", err);
-    }
-  }
-
-  async function handleSend() {
-    if (!newMessage.trim() || !selectedThread) return;
-
-    const accountId = selectedThread.accountId || getActiveAccountId();
-    if (!accountId) {
-      setSendError("No SIP account is available.");
+  async function submit(retry?: Message) {
+    if (blocked || inFlight.current || active.current !== selectedThread || !sender) return;
+    const error = senderIssue(sender, useAccountStore.getState(), composeAccount);
+    if (error) {
+      setSendError(error);
       return;
     }
+    const remoteNumber = composing ? composeNumber.trim() : selectedThread?.remoteNumber;
+    const content = composing ? composeMessage.trim() : newMessage.trim();
+    if (!remoteNumber || (!retry && !content)) return;
+    if (retry && (!selectedThread || retry.direction !== "outgoing" || retry.status !== "failed" ||
+      !messages.includes(retry) || !belongsToThread(retry, selectedThread))) return;
 
+    const started = view.current;
+    inFlight.current = true;
+    setSending(true);
+    setSendError(null);
     try {
-      setSendError(null);
-      await messageApi.send({
-        remoteNumber: selectedThread.remoteNumber,
-        content: newMessage.trim(),
-        accountId,
-      });
-      setNewMessage("");
-      loadMessages(selectedThread.id);
-      loadThreads();
-    } catch (err) {
-      console.error("Failed to send message:", err);
-      setSendError("Message could not be sent.");
-    }
-  }
-
-  function getActiveAccountId() {
-    return (
-      selectedAccountId ||
-      accounts.find((a) => a.enabled)?.id ||
-      accounts[0]?.id ||
-      ""
-    );
-  }
-
-  async function handleComposeSend() {
-    const remoteNumber = composeNumber.trim();
-    const content = composeMessage.trim();
-    if (!remoteNumber || !content) return;
-
-    const accountId = getActiveAccountId();
-    if (!accountId) {
-      setSendError("No SIP account is available.");
-      return;
-    }
-
-    try {
-      setSendError(null);
-      await messageApi.send({
-        remoteNumber,
-        content,
-        accountId,
-      });
-      setComposeNumber("");
-      setComposeMessage("");
-      setComposing(false);
-      const updatedThreads = await loadThreads();
-      const selected =
-        updatedThreads.find((thread) => thread.remoteNumber === remoteNumber) ||
-        updatedThreads[0] ||
-        null;
-      setSelectedThread(selected);
-      if (selected) {
-        await loadMessages(selected.id);
+      if (retry) {
+        await messageApi.retry(retry.id, retry.remoteNumber, retry.content, retry.accountId);
+      } else {
+        await messageApi.send({ remoteNumber, content, accountId: sender });
       }
-    } catch (err) {
-      console.error("Failed to send message:", err);
-      setSendError("Message could not be sent.");
-    }
-  }
-
-  async function handleRetry(msg: Message) {
-    if (!selectedThread) return;
-    const accountId = accounts.find((a) => a.enabled)?.id;
-    if (!accountId) return;
-
-    try {
-      await messageApi.retry(msg.id, selectedThread.remoteNumber, msg.content, accountId);
-      loadMessages(selectedThread.id);
-    } catch (err) {
-      console.error("Failed to retry message:", err);
+      if (started !== view.current) return;
+      if (selectedThread) {
+        if (!retry) setNewMessage("");
+        await Promise.all([loadMessages(selectedThread), loadThreads()]);
+      } else {
+        const updated = await loadThreads();
+        if (started !== view.current) return;
+        // Match normalize_dial_target. Never open another account's conversation.
+        const target = remoteNumber.replace(/[\t\n\v\f\r ()-]/g, "");
+        const matches = updated.filter(thread => thread.accountId === sender && thread.remoteNumber === target);
+        openView(matches.length === 1 ? matches[0] : null);
+      }
+    } catch {
+      if (started !== view.current) return;
+      setSendError("Message could not be sent. Check the number and SIP connection.");
+      void loadThreads();
+      if (selectedThread) void loadMessages(selectedThread);
+    } finally {
+      inFlight.current = false;
+      setSending(false);
     }
   }
 
   async function handleDeleteThread(threadId: string) {
     try {
       await messageApi.deleteThread(threadId);
-      setThreads((prev) => prev.filter((t) => t.id !== threadId));
-      if (selectedThread?.id === threadId) {
-        setSelectedThread(null);
-        setMessages([]);
-      }
-    } catch (err) {
-      console.error("Failed to delete thread:", err);
+      ++threadRead.current;
+      setThreads(prev => prev.filter(t => t.id !== threadId));
+      if (active.current?.id === threadId) openView(null);
+    } catch {
+      setLoadError(true);
     }
   }
 
@@ -199,10 +237,7 @@ export function MessagesPage() {
       <div className="flex flex-col h-full">
         <div className="flex items-center gap-2 sm:gap-3 px-2 sm:px-4 md:px-6 py-2 sm:py-3 border-b border-white/5 bg-surface-950/20 backdrop-blur-sm">
           <button
-            onClick={() => {
-              setComposing(false);
-              setSendError(null);
-            }}
+            onClick={() => openView(null)}
             className="p-1 sm:p-1.5 text-surface-400 hover:text-white hover:bg-white/10 rounded-full transition-colors"
             title="Close composer"
           >
@@ -212,6 +247,7 @@ export function MessagesPage() {
             <h2 className="text-sm sm:text-base md:text-lg font-light text-white truncate">
               New message
             </h2>
+            <p className="text-xs text-surface-400 truncate">{accountLabel}</p>
           </div>
         </div>
 
@@ -223,8 +259,9 @@ export function MessagesPage() {
               </span>
               <input
                 value={composeNumber}
+                disabled={sending}
                 onChange={(e) => setComposeNumber(e.target.value)}
-                placeholder="Number or SIP user"
+                placeholder="Number or extension"
                 className="w-full bg-white/5 border border-white/10 text-white placeholder-surface-500 rounded-xl px-3 py-2.5 focus:outline-none focus:border-white/20 focus:bg-white/10 transition-all text-sm"
                 autoFocus
               />
@@ -235,11 +272,12 @@ export function MessagesPage() {
               </span>
               <textarea
                 value={composeMessage}
+                disabled={sending}
                 onChange={(e) => setComposeMessage(e.target.value)}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
-                    handleComposeSend();
+                    void submit();
                   }
                 }}
                 placeholder="Type a message..."
@@ -247,8 +285,8 @@ export function MessagesPage() {
                 className="w-full bg-white/5 border border-white/10 text-white placeholder-surface-500 rounded-xl px-3 py-2.5 focus:outline-none focus:border-white/20 focus:bg-white/10 transition-all text-sm resize-none"
               />
             </label>
-            {sendError && (
-              <p className="text-[11px] text-danger-400">{sendError}</p>
+            {(issue || sendError) && (
+              <p role="status" className="text-[11px] text-danger-400">{issue || sendError}</p>
             )}
           </div>
         </div>
@@ -256,8 +294,8 @@ export function MessagesPage() {
         <div className="px-2 sm:px-4 md:px-6 py-3 sm:py-4 border-t border-white/5 bg-surface-950/20 backdrop-blur-sm">
           <div className="responsive-list">
             <button
-              onClick={handleComposeSend}
-              disabled={!composeNumber.trim() || !composeMessage.trim()}
+              onClick={() => void submit()}
+              disabled={blocked || !composeNumber.trim() || !composeMessage.trim()}
               className="w-full h-11 inline-flex items-center justify-center gap-2 bg-accent-500 hover:bg-accent-400 text-surface-950 rounded-xl transition-all shadow-sm active:scale-95 disabled:opacity-30 disabled:transform-none text-sm font-medium"
             >
               <Send className="w-4 h-4" />
@@ -275,10 +313,8 @@ export function MessagesPage() {
         {/* Header */}
         <div className="flex items-center gap-2 sm:gap-3 px-2 sm:px-4 md:px-6 py-2 sm:py-3 border-b border-white/5 bg-surface-950/20 backdrop-blur-sm">
           <button
-            onClick={() => {
-              setSelectedThread(null);
-              setMessages([]);
-            }}
+            onClick={() => openView(null)}
+            aria-label="Back to messages"
             className="p-1 sm:p-1.5 text-surface-400 hover:text-white hover:bg-white/10 rounded-full transition-colors"
           >
             <ArrowLeft className="w-4 h-4 sm:w-5 sm:h-5" />
@@ -287,24 +323,28 @@ export function MessagesPage() {
             <h2 className="text-sm sm:text-base md:text-lg font-light text-white truncate">
               {selectedThread.remoteName || selectedThread.remoteNumber}
             </h2>
-            {selectedThread.remoteName && (
-              <p className="text-[10px] sm:text-xs text-surface-400 truncate opacity-80 uppercase tracking-widest">
-                {selectedThread.remoteNumber}
-              </p>
-            )}
+            <p className="text-[10px] sm:text-xs text-surface-400 truncate">
+              {[accountLabel, selectedThread.remoteName && selectedThread.remoteNumber].filter(Boolean).join(" · ")}
+            </p>
           </div>
         </div>
 
         {/* Messages */}
         <div className="flex-1 overflow-y-auto px-2 sm:px-4 md:px-6 py-2 sm:py-3 space-y-2 sm:space-y-3">
           <div className="responsive-list">
-            {messages.length === 0 ? (
+            {messageState === "loading" ? (
+              <p role="status" className="text-xs text-surface-400">Loading messages…</p>
+            ) : messageState === "error" ? (
+              <button className="text-xs text-danger-400" onClick={() => void loadMessages(selectedThread)}>
+                Messages unavailable. Retry
+              </button>
+            ) : messages.length === 0 ? (
               <div className="flex items-center justify-center h-full text-surface-500 text-xs sm:text-sm">
                 No messages yet
               </div>
             ) : (
               messages.map((msg) => (
-                <MessageBubble key={msg.id} message={msg} onRetry={handleRetry} />
+                <MessageBubble key={msg.id} message={msg} onRetry={blocked ? undefined : submit} />
               ))
             )}
             <div ref={messagesEndRef} />
@@ -314,12 +354,13 @@ export function MessagesPage() {
         {/* Input */}
         <div className="px-2 sm:px-4 md:px-6 py-3 sm:py-4 border-t border-white/5 bg-surface-950/20 backdrop-blur-sm">
           <div className="responsive-list">
-            {sendError && (
-              <p className="mb-2 text-[11px] text-danger-400">{sendError}</p>
+            {(issue || sendError) && (
+              <p role="status" className="mb-2 text-[11px] text-danger-400">{issue || sendError}</p>
             )}
             <div className="flex items-end gap-2 sm:gap-3">
               <textarea
                 value={newMessage}
+                disabled={sending}
                 onChange={(e) => {
                   setNewMessage(e.target.value);
                   e.target.style.height = "auto";
@@ -328,7 +369,7 @@ export function MessagesPage() {
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey) {
                     e.preventDefault();
-                    handleSend();
+                    void submit();
                   }
                 }}
                 placeholder="Type a message..."
@@ -337,8 +378,9 @@ export function MessagesPage() {
                 style={{ minHeight: "44px", maxHeight: "120px" }}
               />
               <button
-                onClick={handleSend}
-                disabled={!newMessage.trim()}
+                onClick={() => void submit()}
+                aria-label="Send"
+                disabled={blocked || !newMessage.trim()}
                 className="p-3 bg-accent-500 hover:bg-accent-400 text-surface-950 rounded-2xl shrink-0
                            transition-all shadow-sm active:-translate-y-0.5 active:scale-95 disabled:opacity-30 disabled:transform-none h-11"
               >
@@ -359,12 +401,7 @@ export function MessagesPage() {
           <div className="flex items-center justify-between gap-2">
             <h1 className="text-sm sm:text-base md:text-lg font-semibold text-white">Messages</h1>
             <button
-              onClick={() => {
-                setComposing(true);
-                setSelectedThread(null);
-                setMessages([]);
-                setSendError(null);
-              }}
+              onClick={() => openView(null, "")}
               className="p-2 text-surface-300 hover:text-white hover:bg-white/10 border border-white/10 rounded-xl transition-all"
               title="New message"
               aria-label="New message"
@@ -378,6 +415,11 @@ export function MessagesPage() {
       {/* Thread list */}
       <div className="flex-1 overflow-y-auto px-2 sm:px-4 md:px-6">
         <div className="responsive-list">
+          {loadError && (
+            <button className="text-xs text-danger-400" onClick={() => void loadThreads()}>
+              Could not update conversations. Retry
+            </button>
+          )}
           {loading ? (
             <div className="flex items-center justify-center h-32 sm:h-48">
               <div className="w-6 h-6 sm:w-8 sm:h-8 border-2 border-accent-400 border-t-transparent rounded-full animate-spin" />
@@ -390,7 +432,8 @@ export function MessagesPage() {
                 <ThreadItem
                   key={thread.id}
                   thread={thread}
-                  onClick={() => setSelectedThread(thread)}
+                  accountLabel={accountState.accounts.find(account => account.id === thread.accountId)?.label}
+                  onClick={() => openView(thread)}
                   onDelete={() => handleDeleteThread(thread.id)}
                 />
               ))}
@@ -404,10 +447,12 @@ export function MessagesPage() {
 
 function ThreadItem({
   thread,
+  accountLabel,
   onClick,
   onDelete,
 }: {
   thread: MessageThread;
+  accountLabel?: string;
   onClick: () => void;
   onDelete: () => void;
 }) {
@@ -435,9 +480,10 @@ function ThreadItem({
 
   return (
     <ContextMenu items={contextMenuItems}>
-      <div
+      <button
+        type="button"
         onClick={onClick}
-        className="flex items-center gap-3 sm:gap-4 p-2 sm:p-3 md:p-4 rounded-2xl sm:rounded-3xl hover:bg-white/5 border border-transparent hover:border-white/10 backdrop-blur-sm transition-all duration-300 cursor-pointer mb-1 group"
+        className="flex w-full text-left items-center gap-3 sm:gap-4 p-2 sm:p-3 md:p-4 rounded-2xl sm:rounded-3xl hover:bg-white/5 border border-transparent hover:border-white/10 backdrop-blur-sm transition-all duration-300 cursor-pointer mb-1 group"
       >
         {/* Avatar */}
         <div className="w-10 h-10 sm:w-12 sm:h-12 md:w-14 md:h-14 rounded-full bg-white/10 border border-white/5 flex items-center justify-center text-white shrink-0 shadow-inner group-hover:scale-105 transition-transform duration-300">
@@ -448,7 +494,7 @@ function ThreadItem({
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between gap-2">
             <span className="text-sm sm:text-base md:text-lg font-light text-white truncate drop-shadow-sm">
-              {thread.remoteName || thread.remoteNumber}
+              {thread.remoteName || thread.remoteNumber}{accountLabel && <span className="text-xs text-surface-400"> · {accountLabel}</span>}
             </span>
             <span className="text-[9px] sm:text-[10px] md:text-xs text-surface-400 font-medium tracking-wide uppercase shrink-0">
               {formatTime(thread.lastTimestamp)}
@@ -465,7 +511,7 @@ function ThreadItem({
             )}
           </div>
         </div>
-      </div>
+      </button>
     </ContextMenu>
   );
 }
@@ -524,7 +570,7 @@ function MessageBubble({ message, onRetry }: { message: Message; onRetry?: (msg:
               {message.status === "delivered" ? "✓✓" : message.status === "sent" ? "✓" : message.status === "failed" ? "✗" : "⏳"}
             </span>
           )}
-          {isFailed && onRetry && (
+          {isOutgoing && isFailed && onRetry && (
             <button
               onClick={() => onRetry(message)}
               className="ml-1 p-0.5 text-danger-400 hover:text-white transition-colors"
