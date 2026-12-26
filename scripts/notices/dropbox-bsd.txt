@@ -1,5 +1,5 @@
-https://github.com/dropbox/rust-brotli/blob/769efcbca153bfc4737f1986459da5d9d23368b8/LICENSE.BSD-3-Clause
-https://github.com/dropbox/rust-alloc-no-stdlib/blob/6032b6a9b20e03737135c55a0270ccffcc1438ef/LICENSE
+https://github.com/dropbox/rust-brotli/blob/a3cb9311ac6874a379c56b62b61885cc09a5c0d1/LICENSE.BSD-3-Clause
+https://github.com/dropbox/rust-alloc-no-stdlib/blob/0a81fd6928ea3b33c8cd484aa4575d50ffb98012/LICENSE
 
 Copyright (c) 2016 Dropbox, Inc.
 All rights reserved.

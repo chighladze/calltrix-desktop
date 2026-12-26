@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "Windows-first open-source SIP softphone"
 authors = ["Calltrix Team"]
 edition = "2021"
-rust-version = "1.89"
+rust-version = "1.90"
 license = "MIT"
 repository = "https://github.com/chighladze/calltrix-desktop"
 
@@ -16,7 +16,7 @@ crate-type = ["lib", "cdylib", "staticlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "~2.12.5", features = [] }
 tauri-plugin-notification = "2"
 tauri-plugin-dialog = "2"
 serde = { version = "1", features = ["derive"] }

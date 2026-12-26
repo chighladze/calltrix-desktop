@@ -13,11 +13,6 @@ const registry = 'registry+https://github.com/rust-lang/crates.io-index';
 const reviewed = new Map([
   ['RUSTSEC-2024-0370', 'proc-macro-error 1.0.4'],
   ['RUSTSEC-2025-0057', 'fxhash 0.2.1'],
-  ['RUSTSEC-2025-0081', 'unic-char-property 0.9.0'],
-  ['RUSTSEC-2025-0075', 'unic-char-range 0.9.0'],
-  ['RUSTSEC-2025-0080', 'unic-common 0.9.0'],
-  ['RUSTSEC-2025-0100', 'unic-ucd-ident 0.9.0'],
-  ['RUSTSEC-2025-0098', 'unic-ucd-version 0.9.0'],
 ]);
 
 // These must stay out of all Windows dependency graphs, including build

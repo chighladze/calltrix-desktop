@@ -107,7 +107,7 @@ function supplement(pkg, cargo, add) {
   if (name === 'webview2-com' || name === 'webview2-com-sys') upstream('webview2-rs.txt');
   if (name === 'webview2-com-sys') {
     const loader = readFileSync(path.join(dir, 'x64/WebView2LoaderStatic.lib'));
-    if (sha256(loader) !== '0659b741bde6348d4c4a6ec4ceb9af50e3d0048ed9cd3c8659bccbb61fde55ee') {
+    if (sha256(loader) !== '89c6b872783b8f6c3cedbff618adb42082d455c615453ae10cfc753f1e8f25d8') {
       throw new Error('Review the Microsoft WebView2 SDK notices for the new loader.');
     }
     add('Microsoft WebView2 SDK', readText(supplements, 'webview2-sdk.txt'));

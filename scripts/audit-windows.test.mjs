@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { verifyAudit } from './audit-windows.mjs';
 
-const tree = 'calltrix v0.1.0 (example)|default\ntauri v2.10.2|\nrusqlite v0.41.1|\nwindows-sys v0.59.0|\ntauri-build v2.5.5|';
+const tree = 'calltrix v0.1.0 (example)|default\ntauri v2.12.5|\nrusqlite v0.41.1|\nwindows-sys v0.59.0|\ntauri-build v2.7.4|';
 const scope = { version: '0.1.0', channel: 'alpha', target: 'x86_64-pc-windows-msvc' };
 const lock = '[[package]]\nname = "calltrix"\nversion = "0.1.0"\n' +
   '[[package]]\nname = "chrono"\nversion = "0.4.43"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n';
@@ -18,6 +18,17 @@ function warning(id, name, version, kind = 'unmaintained') {
 }
 const check = (data, build = tree, runtime = tree) => verifyAudit(data, scope, build, runtime, lock);
 const chrono = warning('RUSTSEC-2026-0543', 'chrono', '0.4.43');
+
+test('refuse regressions to the pre-upgrade tao and unmaintained Unicode packages', () => {
+  for (const issue of [
+    warning('RUSTSEC-2026-0717', 'tao', '0.34.5', 'unsound'),
+    warning('RUSTSEC-2025-0081', 'unic-char-property', '0.9.0'),
+    warning('RUSTSEC-2025-0075', 'unic-char-range', '0.9.0'),
+    warning('RUSTSEC-2025-0080', 'unic-common', '0.9.0'),
+    warning('RUSTSEC-2025-0100', 'unic-ucd-ident', '0.9.0'),
+    warning('RUSTSEC-2025-0098', 'unic-ucd-version', '0.9.0'),
+  ]) assert.throws(() => check(issue), /Unreviewed/);
+});
 
 test('accept only reviewed lockfile versions without Windows build or runtime edges', () => {
   assert.equal(check(chrono).length, 1);
