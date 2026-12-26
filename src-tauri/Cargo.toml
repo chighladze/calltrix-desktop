@@ -46,6 +46,11 @@ ringbuf = "0.5.2"
 # RTP
 rand = "0.8"
 hickory-resolver = "0.26"
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
+rustls-platform-verifier = "0.7.1"
+webrtc-srtp = "0.17.5"
+base64 = "0.22.1"
+zeroize = "1.8"
 
 # Database
 rusqlite = { version = "0.41.1", features = ["bundled", "fallible_uint"] }
@@ -60,6 +65,9 @@ windows-sys = { version = "0.59", features = [
     "Win32_Storage_FileSystem",
     "Win32_UI_WindowsAndMessaging",
 ] }
+
+[dev-dependencies]
+rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 
 [features]
 default = ["custom-protocol"]
