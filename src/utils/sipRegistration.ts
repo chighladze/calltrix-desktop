@@ -79,10 +79,21 @@ export function settingsRegistrationError(error: unknown): string {
   return label && label !== "Reg. failed" ? label : "Could not connect this SIP account. Please try again.";
 }
 
+export function isTlsRegistrationError(status: RegistrationStatus | undefined): boolean {
+  return typeof status === "object" && /\bTLS\b/i.test(status.error.message);
+}
+
 export function friendlyRegistrationMessage(raw: string | null): string | null {
   if (!raw) return null;
   if (raw === HANDOVER_UNCONFIRMED) return HANDOVER_UNCONFIRMED;
   const message = raw.toLowerCase();
+  if (/\btls\b/.test(message)) {
+    if (message.includes("certificate")) {
+      return "TLS certificate verification failed. Check the registrar name and certificate trust.";
+    }
+    if (message.includes("closed")) return "TLS connection closed. Reconnect to continue.";
+    return "TLS connection failed. Check the server, TLS port and network.";
+  }
   if (message === "auth failed" || /403|forbidden|401|unauthorized/.test(message)) return "Auth failed";
   if (/404|not found/.test(message)) return "Server not found";
   if (/408|timeout|timed out/.test(message)) return "Timeout";

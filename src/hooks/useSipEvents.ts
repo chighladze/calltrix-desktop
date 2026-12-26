@@ -8,8 +8,9 @@ import { useEffect, useState } from "react";
 import { useAccountStore } from "../store/accountStore";
 import { useAppStore } from "../store/appStore";
 import { useCallStore } from "../store/callStore";
-import type { ActiveCall, CallState, IncomingCallEvent } from "../types";
+import type { ActiveCall, CallState, CallStateEvent, IncomingCallEvent } from "../types";
 import { accountApi, callApi, notificationApi, windowApi } from "../utils/api";
+import { SECURE_AUDIO_NEGOTIATION_FAILED } from "../utils/callErrorPresentation";
 import {
   playConnectBeep,
   playDisconnectBeep,
@@ -42,14 +43,6 @@ import {
   recheckIncomingPopupPosition, stopTrackingPopupMoves,
 } from "../utils/popupWindowPosition";
 
-
-interface CallStateEvent {
-  callId: number;
-  state: string;
-  localVideoEnabled?: boolean;
-  remoteOfferedVideo?: boolean;
-  videoNegotiated?: boolean;
-}
 
 const CALL_STATES: ReadonlySet<string> = new Set([
   "idle",
@@ -239,19 +232,28 @@ function handleCallStateChange(
   callId: number,
   state: string,
   source: string,
-  video?: Pick<CallStateEvent, "localVideoEnabled" | "remoteOfferedVideo" | "videoNegotiated">,
+  media: Omit<CallStateEvent, "callId" | "state"> = {},
 ) {
+  const { mediaSecurity, mediaError, ...video } = media;
+  const secureAudioFailed = state === "disconnected" && mediaError === "secureAudioNegotiationFailed";
+  const confirmed = (state === "connected" || state === "onHold") &&
+    (mediaSecurity === "tlsSrtp" || mediaSecurity === "tlsRtp" || mediaSecurity === "udpRtp")
+    ? mediaSecurity : undefined;
   // Capture evidence before presentation dedupe. Only a returned callId binds
   // these observations to a local outgoing attempt.
   if (isCallState(state)) {
-    useCallStore.getState().recordOutgoingCallEvent(callId, state, video);
+    useCallStore.getState().recordOutgoingCallEvent(callId, state, {
+      ...video,
+      ...(secureAudioFailed && { mediaError }),
+      ...(confirmed && { mediaSecurity: confirmed, isEncrypted: confirmed === "tlsSrtp" }),
+    });
   }
   // Use a rolling dedupe key, but keep hold/resume transitions more granular.
   const isHoldTransition = state === "onHold" || state === "connected";
   const dedupeKey = state === "disconnected"
     ? `${callId}-disconnected`
     : isHoldTransition
-      ? `${callId}-${state}-${source}-${Date.now() >> 8}` // ~256ms granularity for hold states
+      ? `${callId}-${state}-${source}-${confirmed ?? ""}-${Date.now() >> 8}` // ~256ms granularity for hold states
       : `${callId}-${state}-${Date.now() >> 10}`; // ~1 sec granularity for other states
 
   if (processedEvents.has(dedupeKey)) {
@@ -271,7 +273,6 @@ function handleCallStateChange(
   const soundsEnabled = useAppStore.getState().settings?.enableSounds !== false;
 
   if (
-    video &&
     (video.localVideoEnabled !== undefined ||
       video.remoteOfferedVideo !== undefined ||
       video.videoNegotiated !== undefined)
@@ -294,6 +295,9 @@ function handleCallStateChange(
   const previousState = currentCall?.state;
 
   if (state === "disconnected") {
+    if (secureAudioFailed && currentCall?.direction === "outgoing" && previousState !== "disconnected") {
+      store.setCallActionError(SECURE_AUDIO_NEGOTIATION_FAILED);
+    }
     const wasRecording = currentCall?.isRecording === true;
     if (wasRecording) {
       void (async () => {
@@ -321,6 +325,7 @@ function handleCallStateChange(
 
     const busyLikeDisconnect =
       currentCall?.direction === "outgoing" &&
+      !secureAudioFailed &&
       !hasConversation;
     const incomingDeclineLikeDisconnect =
       currentCall?.direction === "incoming" &&
@@ -369,7 +374,7 @@ function handleCallStateChange(
     callRemovalTimers.set(callId, removalTimer);
   } else {
     if (isCallState(state)) {
-      store.updateCallState(callId, state);
+      store.updateCallState(callId, state, confirmed);
     }
     const updated = useCallStore.getState().activeCalls.find(c => c.callId === callId);
     debugLog(`[SIP] updated state to ${state}, connectedAt: ${updated?.connectedAt}`);
@@ -672,6 +677,8 @@ export function useSipEvents() {
           for (const evt of events) {
             handleCallStateChange(evt.callId, evt.state, "POLL", {
               localVideoEnabled: evt.localVideoEnabled,
+              mediaSecurity: evt.mediaSecurity,
+              mediaError: evt.mediaError,
               remoteOfferedVideo: evt.remoteOfferedVideo,
               videoNegotiated: evt.videoNegotiated,
             });
@@ -790,6 +797,8 @@ export function useSipEvents() {
       debugLog("[SIP EVENT] call-state received");
       handleCallStateChange(event.payload.callId, event.payload.state, "EVENT", {
         localVideoEnabled: event.payload.localVideoEnabled,
+        mediaSecurity: event.payload.mediaSecurity,
+        mediaError: event.payload.mediaError,
         remoteOfferedVideo: event.payload.remoteOfferedVideo,
         videoNegotiated: event.payload.videoNegotiated,
       });

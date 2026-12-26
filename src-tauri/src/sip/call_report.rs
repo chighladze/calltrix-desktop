@@ -246,6 +246,7 @@ impl SipCall {
             operation.calling = None;
         }
         self.answer_cancel = None;
+        self.tls_answer_media = None;
         if !self
             .pending_answer
             .as_ref()
@@ -253,6 +254,11 @@ impl SipCall {
         {
             self.pending_answer = None;
         }
+        if self.audio_security.required() && self.pending_answer.is_none() {
+            self.last_incoming_invite_response = None;
+        }
+        self.audio_security = Default::default();
+        self.incoming_sdp = None;
         if self.report.end.is_none() {
             let snapshot = self.report_media_snapshot();
             let startup = self

@@ -32,6 +32,7 @@ pub(crate) fn normalize_account_payload(payload: &mut AccountPayload) -> Result<
 pub(crate) fn changes_message_identity(current: &Account, next: &AccountPayload) -> bool {
     !current.server.eq_ignore_ascii_case(&next.server)
         || current.port != next.port
+        || current.transport != next.transport
         || !current.domain.eq_ignore_ascii_case(&next.domain)
         || current.username != next.username
         || current.auth_id != next.auth_id
@@ -437,6 +438,9 @@ mod tests {
         next.password = Some("rotated".into());
         next.label = "Updated".into();
         assert!(!changes_message_identity(&current, &next));
+        next.transport = crate::models::Transport::Tls;
+        assert!(changes_message_identity(&current, &next));
+        next.transport = current.transport.clone();
         next.server = "different.invalid".into();
         assert!(changes_message_identity(&current, &next));
         next.server = current.server.clone();

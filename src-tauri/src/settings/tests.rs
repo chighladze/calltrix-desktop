@@ -468,6 +468,16 @@ fn changing_authentication_binding_requires_password_reentry() {
         .write()
         .insert(created.id.clone(), CredentialAvailability::Present);
 
+    let mut tls = payload.clone();
+    tls.transport = crate::models::Transport::Tls;
+    tls.password = None;
+    let mut secured = created.clone();
+    secured.transport = crate::models::Transport::Tls;
+    let tls_binding = accounts::credential_binding(&secured);
+    assert_ne!(tls_binding, accounts::credential_binding(&created));
+    secured.srtp = crate::models::SrtpMode::Required;
+    assert_ne!(tls_binding, accounts::credential_binding(&secured));
+    assert!(manager.update_account(&created.id, tls).is_err());
     payload.server = "other.example.com".to_string();
     payload.password = Some(String::new());
     assert_eq!(
@@ -1506,6 +1516,41 @@ fn duplicate_account_ids_cannot_select_or_create_a_shared_legacy_slot() {
         .unwrap(),
         CredentialRead::Absent
     ));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn protected_profiles_reject_unbound_credentials_and_on_disk_mode_changes() {
+    let dir = create_temp_test_dir("calltrix-tls-profile-binding");
+    let manager = SettingsManager::new(&dir).unwrap();
+    let mut payload = test_account_payload(None);
+    payload.transport = Transport::Tls;
+    payload.srtp = SrtpMode::Required;
+    let created = manager.add_account(payload.clone()).unwrap();
+    keychain::save_legacy_password_for_test(&created.id, "legacy-synthetic").unwrap();
+    drop(manager);
+    let manager = SettingsManager::new(&dir).unwrap();
+    assert!(manager.account_for_registration(&created.id).is_err());
+    payload.password = Some("bound-synthetic".into());
+    manager.update_account(&created.id, payload).unwrap();
+    drop(manager);
+    let manager = SettingsManager::new(&dir).unwrap();
+    let account = manager
+        .account_for_registration(&created.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(account.password, "bound-synthetic");
+    let path = manager.accounts_path.clone();
+    drop(manager);
+    let mut data: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    data[0]["srtp"] = serde_json::to_value(SrtpMode::Disabled).unwrap();
+    for transport in [Transport::Tls, Transport::Udp] {
+        data[0]["transport"] = serde_json::to_value(transport).unwrap();
+        std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+        let manager = SettingsManager::new(&dir).unwrap();
+        assert!(manager.account_for_registration(&created.id).is_err());
+    }
     let _ = std::fs::remove_dir_all(dir);
 }
 

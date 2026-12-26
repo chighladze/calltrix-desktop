@@ -53,7 +53,7 @@ describe("SipAccountCard", () => {
     expect(markup).toContain(">SIP address</p>");
     expect(markup).toContain(">115@pbx.example.invalid:5060</p>");
     expect(markup).toContain(">Transport</dt>");
-    expect(markup).toContain(">UDP</dd>");
+    expect(markup).toContain(">UDP + RTP</dd>");
     expect(markup).toContain(">Dial prefix</dt>");
     expect(markup).toContain(">9</dd>");
     expect(markup).toContain(">Online</p>");
@@ -66,23 +66,24 @@ describe("SipAccountCard", () => {
   it("shows an explicit empty prefix and remediation without vendor fields", () => {
     const markup = renderCard(
       { dialingPrefix: "" },
-      ["TLS transport is not supported"],
+      ["TCP transport is not supported"],
     );
 
     expect(markup).toContain(">Not set</dd>");
     expect(markup).toContain("Settings need attention");
-    expect(markup).toContain("TLS transport is not supported");
+    expect(markup).toContain("TCP transport is not supported");
     expect(markup).toContain("Review settings</button>");
     expect(markup).not.toContain("Operator");
   });
 
-  it("shows the complete registration error and retry action", () => {
-    const markup = renderCard({}, [], {
-      error: { message: "Registrar rejected credentials" },
+  it("shows safe certificate guidance and retry without echoing server details", () => {
+    const markup = renderCard({ transport: "tls", srtp: "required" }, [], {
+      error: { message: "TLS certificate verification failed on private.example.invalid" },
     });
 
     expect(markup).toContain(">Connection error</p>");
-    expect(markup).toContain("Registrar rejected credentials");
+    expect(markup).toContain("Check the registrar name and certificate trust");
+    expect(markup).not.toContain("private.example.invalid");
     expect(markup).toContain("Retry connection</button>");
   });
 

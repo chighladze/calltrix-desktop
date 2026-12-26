@@ -75,7 +75,9 @@ impl SipEngine {
                     continue;
                 };
                 if now < answer.deadline {
-                    if answer.retry_due(now) {
+                    if (!answer.rejected || !super::wire::is_tls(answer.destination))
+                        && answer.retry_due(now)
+                    {
                         // A nonblocking datagram send under the dialog lock
                         // cannot race an ACK, BYE or replacement of the cache.
                         if let (Some(socket), Some(packet)) = (

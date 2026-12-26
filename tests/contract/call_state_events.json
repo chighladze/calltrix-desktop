@@ -1,0 +1,7 @@
+[
+  { "callId": 42, "state": "ringing" },
+  { "callId": 42, "state": "connected", "mediaSecurity": "tlsSrtp" },
+  { "callId": 43, "state": "connected", "mediaSecurity": "tlsRtp" },
+  { "callId": 44, "state": "onHold", "mediaSecurity": "udpRtp" },
+  { "callId": 45, "state": "disconnected", "mediaError": "secureAudioNegotiationFailed" }
+]

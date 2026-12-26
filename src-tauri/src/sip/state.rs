@@ -100,7 +100,8 @@ impl SipEngine {
                     is_muted: c.rtp_session.as_ref().is_some_and(|r| r.is_muted()),
                     is_on_hold: c.state == CallState::OnHold,
                     is_recording: c.recording.is_some(),
-                    is_encrypted: false,
+                    is_encrypted: c.srtp_active(),
+                    media_security: c.media_security(),
                     in_conference: false,
                     local_video_enabled: c.local_video_enabled,
                     remote_offered_video: c.remote_offered_video,
@@ -350,7 +351,7 @@ impl SipEngine {
 
     pub(super) fn emit_call_state(&self, call_id: u32, state: &str) {
         debug!("[SIP] EMIT call-state: call_id={call_id}, state={state}");
-        let (video_state, completed_history) = {
+        let (video_state, completed_history, media_security, media_error) = {
             let calls = self.calls.read();
             let call = calls.get(&call_id);
             let video = call.map(|call| {
@@ -365,10 +366,17 @@ impl SipEngine {
             } else {
                 None
             };
-            (video, history)
+            (
+                video,
+                history,
+                call.and_then(SipCall::media_security),
+                call.and_then(|call| call.media_error),
+            )
         };
 
         let event = CallStateEvent {
+            media_error,
+            media_security,
             call_id,
             state: state.to_string(),
             local_video_enabled: video_state.map(|(local, _, _)| local),
@@ -379,6 +387,8 @@ impl SipEngine {
         try_send_sip_event(
             &self.event_tx,
             SipEvent::CallState {
+                media_error,
+                media_security,
                 call_id,
                 state: state.to_string(),
                 completed_history,
@@ -408,6 +418,8 @@ mod tests {
 
     fn event(call_id: u32, state: &str) -> CallStateEvent {
         CallStateEvent {
+            media_error: None,
+            media_security: None,
             call_id,
             state: state.to_string(),
             local_video_enabled: None,

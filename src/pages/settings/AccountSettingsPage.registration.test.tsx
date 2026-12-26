@@ -10,7 +10,7 @@ import { accountApi } from "../../utils/api";
 import { AccountSettingsPage } from "./AccountSettingsPage";
 
 vi.mock("../../utils/api", () => ({
-  accountApi: { getAll: vi.fn(), register: vi.fn(), unregister: vi.fn(), update: vi.fn() },
+  accountApi: { getAll: vi.fn(), register: vi.fn(), unregister: vi.fn(), update: vi.fn(), add: vi.fn() },
   settingsApi: { get: async () => ({}), getAnswerHotkey: async () => "", getStartupRecoveryNotices: async () => [] },
   messageApi: { getThreads: async () => [] },
   notesApi: {
@@ -33,6 +33,14 @@ function primary(label: string) {
   return renderer.root.findByProps({ "aria-label": `${label} for ${account.label}` });
 }
 
+function chooseConnection(value: string) {
+  act(() => renderer.root.findByProps({ id: "account-connection" }).props.onChange({ target: { value } }));
+}
+
+function changeField(field: string, value: string) {
+  act(() => renderer.root.findByType(SipAccountForm).props.onChange(field, value));
+}
+
 beforeEach(() => {
   vi.resetAllMocks();
   useAccountStore.setState(useAccountStore.getInitialState(), true);
@@ -41,16 +49,100 @@ beforeEach(() => {
 afterEach(() => { act(() => renderer?.unmount()); vi.unstubAllGlobals(); });
 
 describe("registration from account settings", () => {
-  it("shows one network warning before connecting any saved account", async () => {
-    vi.mocked(accountApi.getAll).mockResolvedValueOnce([account, { ...account, id: "second", label: "Second" }]);
+  it("associates each saved account with its own connection policy", async () => {
+    vi.mocked(accountApi.getAll).mockResolvedValueOnce([
+      account, { ...account, id: "second", label: "Second", transport: "tls", srtp: "required" },
+    ]);
     await mount();
-    const notice = renderer.root.findByProps({ role: "note" });
+    const [notice, secure] = renderer.root.findAllByProps({ role: "note" });
     expect(notice.children.join("")).toContain("Use a trusted test network only. Calls and messages are unencrypted.");
+    expect(secure.children.join("")).toContain("trusted server certificate");
+    expect(secure.props.id).not.toBe(notice.props.id);
     expect(notice.props.id).toBeTruthy();
     expect(primary("Connect").props["aria-describedby"]).toBe(notice.props.id);
-    expect(renderer.root.findByProps({ "aria-label": "Connect for Second" }).props["aria-describedby"]).toBe(notice.props.id);
+    expect(renderer.root.findByProps({ "aria-label": "Connect for Second" }).props["aria-describedby"]).toBe(secure.props.id);
     expect(primary("Connect").props.disabled).toBe(false);
     expect(accountApi.register).not.toHaveBeenCalled();
+  });
+
+  it("saves TLS with mandatory SRTP once by default without testing registration", async () => {
+    vi.stubGlobal("window", new EventTarget());
+    await mount();
+    act(() => renderer.root.findByProps({ "aria-label": "Add SIP account" }).props.onClick());
+    expect(renderer.root.findByProps({ id: "account-connection" }).props.value).toBe("secure");
+    changeField("label", "Secure");
+    changeField("server", "sip.example.invalid");
+    changeField("username", "2002");
+    const submit = renderer.root.findByType(SipAccountForm).props.onSubmit;
+    await act(async () => { submit(); submit(); });
+    expect(accountApi.add).toHaveBeenCalledTimes(1);
+    expect(accountApi.add).toHaveBeenCalledWith(expect.objectContaining({
+      transport: "tls", srtp: "required", port: 5061,
+    }));
+    expect(accountApi.register).not.toHaveBeenCalled();
+  });
+
+  it("requires re-entry on SRTP change and leaves a custom TLS port intact", async () => {
+    vi.stubGlobal("window", Object.assign(new EventTarget(), { requestAnimationFrame: vi.fn() }));
+    vi.mocked(accountApi.getAll).mockResolvedValueOnce([
+      { ...account, port: 5500, transport: "tls", srtp: "required" },
+    ]);
+    await mount();
+    act(() => renderer.root.findByProps({ "aria-label": `Edit ${account.label}` }).props.onClick());
+    chooseConnection("tls");
+    expect(renderer.root.findByProps({ role: "note" }).children.join("")).toContain("Audio is unencrypted");
+    expect(renderer.root.findByType(SipAccountForm).props.passwordReentryRequired).toBe(true);
+    await act(async () => renderer.root.findByType(SipAccountForm).props.onSubmit());
+    expect(accountApi.update).not.toHaveBeenCalled();
+    chooseConnection("secure");
+    expect(renderer.root.findByType(SipAccountForm).props.passwordReentryRequired).toBe(false);
+    chooseConnection("tls");
+    changeField("password", "synthetic");
+    await act(async () => renderer.root.findByType(SipAccountForm).props.onSubmit());
+    expect(accountApi.update).toHaveBeenCalledWith(account.id, expect.objectContaining({
+      transport: "tls", srtp: "disabled", port: 5500, password: "synthetic",
+    }));
+  });
+
+  it("keeps the draft and explains the history guard when switching an existing UDP account", async () => {
+    vi.stubGlobal("window", new EventTarget());
+    vi.mocked(accountApi.update).mockRejectedValueOnce("This account has messages. Private details.");
+    await mount();
+    act(() => renderer.root.findByProps({ "aria-label": `Edit ${account.label}` }).props.onClick());
+    expect(renderer.root.findByProps({ id: "account-connection" }).props.value).toBe("udp");
+    chooseConnection("secure");
+    changeField("password", "synthetic");
+    await act(async () => renderer.root.findByType(SipAccountForm).props.onSubmit());
+    expect(accountApi.update).toHaveBeenCalledWith(account.id, expect.objectContaining({
+      transport: "tls", srtp: "required", port: 5061,
+    }));
+    expect(renderer.root.findByProps({ id: "account-connection" }).props.value).toBe("secure");
+    expect(JSON.stringify(renderer.toJSON())).toContain("Add a new account to change the server, port, SIP transport or identity.");
+    expect(JSON.stringify(renderer.toJSON())).not.toContain("Private details");
+  });
+
+  it("clears a TLS failure only after a successful edit", async () => {
+    vi.stubGlobal("window", new EventTarget());
+    vi.mocked(accountApi.getAll).mockResolvedValue([
+      { ...account, transport: "tls", srtp: "required", port: 5061 },
+    ]);
+    vi.mocked(accountApi.register).mockRejectedValueOnce("TLS certificate error from private.example.invalid");
+    vi.mocked(accountApi.update).mockRejectedValueOnce("temporary failure").mockResolvedValueOnce(undefined);
+    await mount();
+    await act(async () => primary("Connect").props.onClick());
+    const store = useAccountStore.getState();
+    const failure = store.getStatus(account.id);
+    act(() => store.applyRegistrationSnapshot(account.id, "unregistered", failure));
+    expect(JSON.stringify(renderer.toJSON())).toContain("Check the registrar name and certificate trust");
+    expect(JSON.stringify(renderer.toJSON())).not.toContain("private.example.invalid");
+    act(() => renderer.root.findByProps({ "aria-label": `Edit ${account.label}` }).props.onClick());
+    changeField("label", "Updated");
+    await act(async () => renderer.root.findByType(SipAccountForm).props.onSubmit());
+    expect(store.getStatus(account.id)).toBe(failure);
+    await act(async () => renderer.root.findByType(SipAccountForm).props.onSubmit());
+    expect(store.getStatus(account.id)).toBe("unregistered");
+    expect(primary("Connect").props.disabled).toBe(false);
+    expect(accountApi.register).toHaveBeenCalledTimes(1);
   });
 
   it("describes a saved active-account edit as a disconnection request", async () => {

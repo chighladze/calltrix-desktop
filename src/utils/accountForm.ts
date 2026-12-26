@@ -1,4 +1,5 @@
 import type { Account, AccountPayload, SrtpMode, Transport } from "../types";
+import { CONNECTION_PRESETS, type SipConnectionPreset } from "./productCapabilities";
 import {
   getDialingPrefixBackendError,
   getDialingPrefixValidationError,
@@ -68,7 +69,7 @@ export const ACCOUNT_FORM_FIELD_ORDER: readonly AccountFormField[] = [
 export const DEFAULT_ACCOUNT_FORM: AccountFormValues = {
   label: "",
   server: "",
-  port: "5060",
+  port: CONNECTION_PRESETS[0].port,
   username: "",
   password: "",
   domain: "",
@@ -76,8 +77,8 @@ export const DEFAULT_ACCOUNT_FORM: AccountFormValues = {
   displayName: "",
   dialingPrefix: "",
   proxy: "",
-  transport: "udp",
-  srtp: "disabled",
+  transport: CONNECTION_PRESETS[0].transport,
+  srtp: CONNECTION_PRESETS[0].srtp,
   iceEnabled: false,
   stunServer: "",
   keepAlive: "15",
@@ -85,6 +86,20 @@ export const DEFAULT_ACCOUNT_FORM: AccountFormValues = {
   publishPresence: false,
   enabled: true,
 };
+
+export function withConnectionPreset(
+  values: AccountFormValues,
+  preset: SipConnectionPreset,
+): AccountFormValues {
+  const defaultPort = values.transport === "tls" ? "5061" : "5060";
+  const port = values.port.trim();
+  return {
+    ...values,
+    transport: preset.transport,
+    srtp: preset.srtp,
+    port: !port || port === defaultPort ? preset.port : values.port,
+  };
+}
 
 function validateHost(label: string, rawValue: string, required: boolean): string | null {
   const value = rawValue.trim();
@@ -266,6 +281,8 @@ export function accountAuthenticationBindingChanged(
   return (
     account.server !== values.server.trim() ||
     account.port !== Number(values.port.trim()) ||
+    account.transport !== values.transport ||
+    account.srtp !== values.srtp ||
     account.username !== values.username.trim() ||
     account.domain !== values.domain.trim() ||
     account.authId !== values.authId.trim()

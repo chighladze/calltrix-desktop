@@ -7,6 +7,7 @@ import type {
   AccountFormValues,
 } from "../../utils/accountForm";
 import { MAX_DIALING_PREFIX_INPUT_CHARACTERS } from "../../utils/dialingPrefix";
+import { connectionPreset, CONNECTION_PRESETS, type SipConnectionPreset } from "../../utils/productCapabilities";
 import { AlphaNetworkNotice } from "../AlphaNetworkNotice";
 import { Checkbox } from "./FormWidgets";
 
@@ -21,6 +22,7 @@ interface SipAccountFormProps {
   activeRegistration: boolean;
   dirty: boolean;
   saving: boolean;
+  onConnectionChange: (preset: SipConnectionPreset) => void;
   onChange: <Field extends keyof AccountFormValues>(
     field: Field,
     value: AccountFormValues[Field]
@@ -121,6 +123,7 @@ export function SipAccountForm({
   activeRegistration,
   dirty,
   saving,
+  onConnectionChange,
   onChange,
   onBlur,
   onSubmit,
@@ -128,6 +131,8 @@ export function SipAccountForm({
   onUseSupportedSettings,
 }: SipAccountFormProps) {
   const formId = useId();
+  const preset = connectionPreset(values);
+  const networkNoticeId = useId();
   const [showPassword, setShowPassword] = useState(false);
   const [registrationOpen, setRegistrationOpen] = useState(
     editing && (values.registerRefresh !== "300" || values.keepAlive !== "15")
@@ -140,7 +145,7 @@ export function SipAccountForm({
       ? `${values.username.trim()}@${effectiveDomain}`
       : "Complete the SIP username and registrar fields";
   const passwordHelp = passwordReentryRequired
-    ? "Re-enter the password because the registrar or authentication identity changed."
+    ? "Re-enter the password because the registrar, security settings or authentication identity changed."
     : editing
       ? hasStoredPassword
         ? "A password is stored. Leave blank to keep it, or enter a replacement."
@@ -183,8 +188,6 @@ export function SipAccountForm({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3 pb-5 sm:px-4 sm:py-4">
         <div className="mx-auto w-full max-w-lg space-y-5">
-          <AlphaNetworkNotice />
-
           {activeRegistration && (
             <div
               role="status"
@@ -280,12 +283,40 @@ export function SipAccountForm({
           </Section>
 
           <Section title="Registrar">
+            <div>
+              <label htmlFor="account-connection" className="mb-1.5 block text-xs font-medium text-surface-300">
+                Connection security
+              </label>
+              <select
+                id="account-connection"
+                className={clsx(inputClass(!preset), "min-w-0 max-w-full text-xs")}
+                value={preset?.id ?? ""}
+                aria-describedby={preset ? networkNoticeId : undefined}
+                aria-invalid={!preset}
+                disabled={saving}
+                required
+                onChange={(event) => {
+                  const selected = CONNECTION_PRESETS.find((option) => option.id === event.target.value);
+                  if (selected) onConnectionChange(selected);
+                }}
+              >
+                {!preset && <option disabled value="">Choose a supported connection</option>}
+                {CONNECTION_PRESETS.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label} ({option.detail})
+                  </option>
+                ))}
+              </select>
+              {preset && <AlphaNetworkNotice id={networkNoticeId} preset={preset} />}
+            </div>
             <div className="grid grid-cols-[minmax(0,1fr)_5.5rem] gap-2.5">
               <AccountField
                 id="account-server"
                 label="Registrar server"
                 required
-                help="Host name or IPv4 address of the SIP registrar. Use the Port field for a non-default port."
+                help={values.transport === "tls"
+                  ? "Use the registrar name on the server certificate."
+                  : "Host name or IPv4 address of the SIP registrar."}
                 error={errors.server}
               >
                 {(accessibility) => (
@@ -308,7 +339,7 @@ export function SipAccountForm({
                 id="account-port"
                 label="Port"
                 required
-                help="Default: 5060."
+                help={preset && `Default is ${preset.port}.`}
                 error={errors.port}
               >
                 {(accessibility) => (
@@ -485,7 +516,7 @@ export function SipAccountForm({
                   Registration options
                 </span>
                 <span className="mt-0.5 block text-[10px] text-surface-500">
-                  Expiry and UDP NAT keep-alive
+                  Expiry and keep-alive
                 </span>
               </span>
               <ChevronDown
@@ -525,9 +556,9 @@ export function SipAccountForm({
                 </AccountField>
                 <AccountField
                   id="account-keep-alive"
-                  label="UDP keep-alive (seconds)"
+                  label="Keep-alive (seconds)"
                   required
-                  help="Sends CRLF packets while registered to keep UDP mappings active. Enter 0 to turn it off."
+                  help="Sends a keep-alive while registered. Enter 0 to turn it off."
                   error={errors.keepAlive}
                 >
                   {(accessibility) => (

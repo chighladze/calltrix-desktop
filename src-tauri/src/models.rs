@@ -177,6 +177,8 @@ pub struct ActiveCall {
     pub is_on_hold: bool,
     pub is_recording: bool,
     pub is_encrypted: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_security: Option<CallMediaSecurity>,
     pub in_conference: bool,
     pub local_video_enabled: bool,
     pub remote_offered_video: bool,
@@ -962,6 +964,10 @@ pub struct AudioDevice {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CallStateEvent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_error: Option<CallMediaError>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media_security: Option<CallMediaSecurity>,
     pub call_id: u32,
     pub state: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -970,6 +976,21 @@ pub struct CallStateEvent {
     pub remote_offered_video: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub video_negotiated: Option<bool>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum CallMediaError {
+    SecureAudioNegotiationFailed,
+}
+
+/// Negotiated on the current call leg. No value means no confirmed media.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub enum CallMediaSecurity {
+    UdpRtp,
+    TlsRtp,
+    TlsSrtp,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -1169,6 +1190,7 @@ mod contract_tests {
     #[test]
     fn active_call_contract() {
         assert_round_trip::<ActiveCall>("active_call.json");
+        assert_round_trip::<Vec<CallStateEvent>>("call_state_events.json");
     }
 
     #[test]
@@ -1191,6 +1213,11 @@ mod contract_tests {
         assert_round_trip::<Vec<RegistrationStatusSimple>>("registration_statuses.json");
         assert_round_trip::<CallRecord>("call_record_declined.json");
         let mut legacy = fixture("active_call.json");
+        legacy.as_object_mut().unwrap().remove("mediaSecurity");
+        assert!(serde_json::from_value::<ActiveCall>(legacy.clone())
+            .unwrap()
+            .media_security
+            .is_none());
         legacy.as_object_mut().unwrap().remove("remoteMediaStarted");
         assert!(
             !serde_json::from_value::<ActiveCall>(legacy)

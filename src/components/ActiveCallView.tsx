@@ -377,7 +377,7 @@ export function ActiveCallView({ call }: Props) {
                 {stateLabel[call.state] || call.state}
               </p>
             </div>
-            {!isDisconnected && <CallEncryptionLabel />}
+            <CallEncryptionLabel call={call} />
           </div>
 
           {/* Video panel fills available space */}
@@ -441,7 +441,7 @@ export function ActiveCallView({ call }: Props) {
           >
             {stateLabel[call.state] || call.state}
           </p>
-          {!isDisconnected && <CallEncryptionLabel />}
+          <CallEncryptionLabel call={call} />
         </div>
         {PRODUCTION_VIDEO_ENABLED && call.localVideoEnabled && (call.videoNegotiated || call.remoteOfferedVideo) && (
           <span

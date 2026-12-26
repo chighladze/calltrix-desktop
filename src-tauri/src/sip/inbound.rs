@@ -10,6 +10,7 @@ use super::SipEngine;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct InboundAccount {
+    pub(super) srtp: crate::models::SrtpMode,
     pub(super) account_id: String,
     pub(super) registration_id: String,
     pub(super) local_user: String,
@@ -30,6 +31,7 @@ fn is_active_context(ctx: &RegistrationContext) -> bool {
 
 fn source_matches_context(ctx: &RegistrationContext, source: SocketAddr) -> bool {
     is_active_context(ctx)
+        && (ctx.account.transport == crate::models::Transport::Tls) == super::wire::is_tls(source)
         && ctx
             .server_addr
             .is_some_and(|server| server.ip() == source.ip())
@@ -100,6 +102,7 @@ fn request_target_matches_context(
 
 fn inbound_account(account_id: &str, ctx: &RegistrationContext) -> InboundAccount {
     InboundAccount {
+        srtp: ctx.account.srtp.clone(),
         account_id: account_id.to_string(),
         registration_id: ctx.call_id_header.clone(),
         local_user: ctx.account.username.clone(),
@@ -174,7 +177,7 @@ impl SipEngine {
             &self.registered_accounts.read(),
             msg,
             source,
-            &self.contact_ip(),
+            &self.signaling_contact(source).0,
         )
     }
 
@@ -236,6 +239,7 @@ pub(in crate::sip) mod tests {
             registration_started_at: Some(Instant::now()),
             re_register_generation: 0,
             requested_register_expiry_secs: 300,
+            tls_binding_until: None,
             last_completed_cseq: None,
             last_provisional_cseq: None,
             transaction_notify: std::sync::Arc::new(tokio::sync::Notify::new()),
@@ -272,6 +276,7 @@ pub(in crate::sip) mod tests {
                 "192.0.2.10:5090".parse().unwrap(),
             ),
             InboundRequestDecision::Accepted(InboundAccount {
+                srtp: SrtpMode::Disabled,
                 account_id: "account-1".to_string(),
                 registration_id: "registration-call-id".to_string(),
                 local_user: "1001".to_string(),

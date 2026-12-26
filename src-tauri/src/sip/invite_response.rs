@@ -117,6 +117,7 @@ fn rollback_pending_local_hold(call: &mut SipCall) -> Option<&'static str> {
 
 fn restore_committed_remote_media(call: &SipCall) {
     let Some(rtp) = &call.rtp_session else { return };
+    rtp.set_media_permissions(false, false);
     if let Some(remote_addr) = call.negotiated_remote_rtp_addr {
         rtp.set_remote_addr(remote_addr);
     }
@@ -126,7 +127,10 @@ fn restore_committed_remote_media(call: &SipCall) {
     else {
         return;
     };
-    rtp.set_media_permissions(permissions.tx_enabled, permissions.rx_enabled);
+    rtp.set_media_permissions(
+        !call.local_hold && permissions.tx_enabled,
+        !call.local_hold && permissions.rx_enabled,
+    );
 }
 
 fn rollback_rejected_local_invite(call: &mut SipCall) -> Option<&'static str> {
@@ -252,9 +256,13 @@ impl SipEngine {
         };
         let Some(response_branch) = extract_single_header(msg, "Via")
             .filter(|via| {
-                via.split_whitespace()
-                    .next()
-                    .is_some_and(|v| v.eq_ignore_ascii_case("SIP/2.0/UDP"))
+                via.split_whitespace().next().is_some_and(|v| {
+                    v.eq_ignore_ascii_case(if super::wire::is_tls(src) {
+                        "SIP/2.0/TLS"
+                    } else {
+                        "SIP/2.0/UDP"
+                    })
+                })
             })
             .and_then(|via| extract_param(via, "branch"))
         else {
@@ -407,8 +415,12 @@ impl SipEngine {
                                 call.remote_tag = tag;
                             }
                         }
-                        // 183 Session Progress can carry early media SDP
-                        if let Some(sdp) = sdp {
+                        // SRTP opens only on a validated final answer. Never
+                        // install provisional keys or reset the replay window.
+                        if let Some(sdp) = sdp.filter(|body| {
+                            !call.audio_security.required()
+                                && call.audio_security.remote_sdp(body, true).is_some()
+                        }) {
                             let remote_offered_video = sdp_has_active_video_media(sdp);
                             let remote_video_media = parse_sdp_video_media_with_preferences(sdp);
                             call.remote_offered_video = remote_offered_video;
@@ -449,6 +461,7 @@ impl SipEngine {
                                     .expect("parsed SDP direction is an RFC3264 token");
                                     info!("[SIP] Early media negotiated, codec={}", codec.name());
                                     if let Some(rtp) = &call.rtp_session {
+                                        rtp.set_media_permissions(false, false);
                                         rtp.set_remote_addr(addr);
                                         rtp.set_codec(codec);
                                         let (tx, rx) = provisional_permissions(
@@ -591,6 +604,8 @@ impl SipEngine {
                     let offer_direction =
                         local_offer_direction(call.pending_local_hold.unwrap_or(call.local_hold));
                     let negotiated_audio = sdp.and_then(|body| {
+                        let checked = call.audio_security.remote_sdp(body, true)?;
+                        let body = checked.codec_sdp.as_str();
                         let remote_direction = parse_sdp_direction(body).unwrap_or("sendrecv");
                         if !answer_direction_is_compatible(offer_direction, remote_direction) {
                             warn!(
@@ -600,13 +615,14 @@ impl SipEngine {
                         }
                         let permissions =
                             local_media_permissions_for_remote_direction(remote_direction)?;
-                        parse_sdp_media_with_preferences(
+                        let (addr, codec) = parse_sdp_media_with_preferences(
                             body,
                             &extract_sdp_connection(body),
                             &offered_codecs,
                             false,
-                        )
-                        .map(|(addr, codec)| (addr, codec, remote_direction, permissions))
+                        )?;
+                        call.audio_security.accept_answer(checked, call.rtp_session.as_deref())?;
+                        Some((addr, codec, remote_direction, permissions))
                     });
                     let media_decision =
                         decide_invite_success_media(was_established, negotiated_audio.is_some());
@@ -622,6 +638,10 @@ impl SipEngine {
                         call.pending_local_hold = None;
                         self.send_invite_ack(call, msg, status, src, response_invite_cseq);
                         self.send_bye_for_confirmed_dialog(call, src);
+                        if call.audio_security.required() {
+                            call.media_error =
+                                Some(crate::models::CallMediaError::SecureAudioNegotiationFailed);
+                        }
                         call.disconnect(CallEndReason::MediaFailure, Some(status));
                         "disconnected"
                     } else {
@@ -638,6 +658,9 @@ impl SipEngine {
                                 (sdp, negotiated_audio)
                             {
                                 let apply_media = |rtp: &crate::rtp::session::RtpSession| {
+                                    // New endpoints must not inherit the old
+                                    // offer's transmit or receive permissions.
+                                    rtp.set_media_permissions(false, false);
                                     rtp.set_remote_addr(addr);
                                     rtp.set_codec(codec);
                                     rtp.set_media_permissions(
@@ -796,6 +819,11 @@ impl SipEngine {
                         if call.connected_at.is_some() {
                             rollback_rejected_local_invite(call)
                         } else if call.state != CallState::Disconnected {
+                            if status == 488 && call.audio_security.required() {
+                                call.media_error = Some(
+                                    crate::models::CallMediaError::SecureAudioNegotiationFailed,
+                                );
+                            }
                             call.disconnect(CallEndReason::SipFailure, Some(status));
                             Some("disconnected")
                         } else {
@@ -881,6 +909,9 @@ impl SipEngine {
         let account = registrations
             .get(&call.account_id)
             .filter(|ctx| ctx.authorizes_dialog(&call.registration_id, challenged_destination))
+            .filter(|_| {
+                !call.audio_security.required() || super::wire::is_tls(challenged_destination)
+            })
             .map(|ctx| &ctx.account);
         let Some(account) = account else {
             drop(registrations);
@@ -954,8 +985,7 @@ impl SipEngine {
         let cseq = call.local_cseq;
         let branch = generate_branch();
 
-        let ip = self.contact_ip();
-        let port = self.local_port();
+        let (ip, port) = self.signaling_contact(challenged_destination);
         let rtp_port = call
             .rtp_session
             .as_ref()
@@ -981,6 +1011,7 @@ impl SipEngine {
         };
 
         let sdp = build_sdp_ex(
+            &call.audio_security,
             &ip,
             rtp_port,
             &offer_codecs,
@@ -990,6 +1021,7 @@ impl SipEngine {
             advertise_telephone_event,
             video_mline.as_deref(),
         );
+        let sdp = sdp.as_str();
 
         let request_uri = retry_contract.request_uri;
         let to_header = retry_contract.to_header;
@@ -1017,7 +1049,7 @@ impl SipEngine {
         } else {
             "Authorization"
         };
-        let msg = format!(
+        let mut msg = format!(
             "INVITE {request_uri} SIP/2.0\r\n\
              Via: SIP/2.0/UDP {ip}:{port};branch={branch}{rport}\r\n\
              Max-Forwards: 70\r\n\
@@ -1043,10 +1075,10 @@ impl SipEngine {
         } else {
             let result =
                 ensure_complete_datagram_send(socket.try_send_to(msg.as_bytes(), dest), msg.len());
-            if result.is_ok() {
-                if let Some(transaction) = call.hold_transaction.as_mut() {
-                    transaction.restart(msg, dest, now);
-                }
+            if let (Ok(_), Some(transaction)) = (&result, call.hold_transaction.as_mut()) {
+                transaction.restart(msg, dest, now);
+            } else {
+                zeroize::Zeroize::zeroize(&mut msg);
             }
             result
         };

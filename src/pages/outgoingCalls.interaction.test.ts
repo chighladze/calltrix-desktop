@@ -305,11 +305,11 @@ async function placeCall(path: string, repeat = false) {
   }
 }
 
-async function emitState(callId: number, state: string) {
+async function emitState(callId: number, state: string, mediaSecurity?: ActiveCall["mediaSecurity"]) {
   await act(async () => {
     const listener = desktop.listeners.get("sip-call-state");
     expect(listener).toBeDefined();
-    listener!({ payload: { callId, state } });
+    listener!({ payload: { callId, state, mediaSecurity } });
   });
 }
 
@@ -343,11 +343,47 @@ it("opens the saved report for the selected call from history while SIP is offli
 });
 
 describe("CT-01 outgoing call interactions", () => {
+  it("preserves a TLS error through all three startup registration polls", async () => {
+    vi.mocked(accountApi.getRegistrationStatus).mockResolvedValue("unregistered");
+    await mountAt("/");
+    const message = "TLS connection closed. Reconnect to continue.";
+    await act(async () => {
+      desktop.listeners.get("sip-reg-status")!({ payload: { accountId: account.id, status: "error", message } });
+      await vi.advanceTimersByTimeAsync(5000);
+    });
+    expect(accountApi.getRegistrationStatus).toHaveBeenCalledTimes(3);
+    expect(useAccountStore.getState().getStatus(account.id)).toEqual({ error: { message } });
+  });
+
+  it.each(["before", "after"])("shows a secure audio failure arriving %s make resolves", async (timing) => {
+    await mountAt("/");
+    await placeCall("/");
+    const event = { state: "disconnected", mediaError: "secureAudioNegotiationFailed" };
+    const fail = async (callId: number) => {
+      await act(async () => {
+        desktop.listeners.get("sip-call-state")!({ payload: { ...event, callId } });
+      });
+    };
+    await fail(1003);
+    expect(useCallStore.getState().callActionError).toBeNull();
+    if (timing === "after") await act(async () => { setup.resolve(1002); });
+    await fail(1002);
+    if (timing === "before") {
+      expect(useCallStore.getState().callActionError).toBeNull();
+      await act(async () => { setup.resolve(1002); });
+    }
+    await click("Navigate /contacts");
+    expect(textContent(renderer!.root)).toContain("Check that your PBX supports mandatory SDES-SRTP and G.711.");
+    expect(textContent(renderer!.root)).not.toContain("The call ended before setup completed.");
+    await click("Dismiss call error");
+    expect(useCallStore.getState().callActionError).toBeNull();
+  });
+
   it("keeps a single unencrypted label when switching between the dialer and the compact call bar", async () => {
     await mountAt("/");
     await placeCall("/");
     await act(async () => { setup.resolve(1001); });
-    await emitState(1001, "connected");
+    await emitState(1001, "connected", "udpRtp");
     expect(textContent(renderer!.root).match(/Unencrypted/g)).toHaveLength(1);
     await click("Navigate /contacts");
     expect(textContent(renderer!.root).match(/Unencrypted/g)).toHaveLength(1);
@@ -355,6 +391,23 @@ describe("CT-01 outgoing call interactions", () => {
     expect(textContent(renderer!.root).match(/Unencrypted/g)).toHaveLength(1);
     await emitState(1001, "disconnected");
     expect(textContent(renderer!.root)).not.toContain("Unencrypted");
+  });
+
+  it("binds security to the exact early event and retains it on hold across navigation", async () => {
+    await mountAt("/");
+    await placeCall("/");
+    await emitState(2001, "connected", "tlsRtp");
+    await emitState(1001, "connected", "tlsSrtp");
+    await act(async () => { setup.resolve(1001); });
+    expect(useCallStore.getState().activeCalls[0]).toMatchObject({
+      callId: 1001, mediaSecurity: "tlsSrtp", isEncrypted: true,
+    });
+    expect(textContent(renderer!.root).match(/TLS \+ SRTP/g)).toHaveLength(1);
+    await emitState(1001, "onHold");
+    await click("Navigate /contacts");
+    expect(textContent(renderer!.root).match(/TLS \+ SRTP/g)).toHaveLength(1);
+    await emitState(1001, "disconnected");
+    expect(textContent(renderer!.root)).not.toContain("TLS + SRTP");
   });
 
   it.each(["/", "/contacts", "/history"])("starts one controlled call from %s and offers Hang up", async (path) => {
@@ -621,12 +674,13 @@ describe("CT-02 active-call recovery", () => {
   });
 
   it("restores a backend call while the frontend is idle", async () => {
-    const recovered = snapshotCall({ callId: 2002, id: "2002" });
+    const recovered = snapshotCall({ callId: 2002, id: "2002", state: "connected", mediaSecurity: "tlsRtp" });
     vi.mocked(callApi.getActiveCalls).mockResolvedValueOnce([recovered]);
 
     await mountAt("/");
 
     expect(useCallStore.getState().activeCalls).toEqual([recovered]);
+    expect(textContent(renderer!.root)).toContain("Audio unencrypted");
     expect(button("Hang up")).toBeDefined();
   });
 

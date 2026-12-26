@@ -2,7 +2,7 @@ import { create } from "zustand";
 import type { Account, RegistrationStatus } from "../types";
 import { accountApi, settingsApi } from "../utils/api";
 import { registrationActionError, type RegistrationStatusAction } from "../utils/registrationStatusToggle";
-import { HANDOVER_UNCONFIRMED, unregisterFailureMessage } from "../utils/sipRegistration";
+import { HANDOVER_UNCONFIRMED, isTlsRegistrationError, unregisterFailureMessage } from "../utils/sipRegistration";
 import { useAppStore } from "./appStore";
 
 interface AccountStore {
@@ -132,7 +132,9 @@ export const useAccountStore = create<AccountStore>((set, get) => ({
     // A slow startup read must not replace a newer event or command result.
     if (current !== before || current === status) return;
     const intent = state.pendingRegistrationActions.get(id);
-    if (status === "unregistered" && (intent === "go-online" ||
+    // An offline snapshot has no failure details. Keep the reason until the
+    // operator retries, edits the account or receives a new registration event.
+    if (status === "unregistered" && (intent === "go-online" || isTlsRegistrationError(current) ||
       (typeof current === "object" && current.error.message === HANDOVER_UNCONFIRMED))) return;
     if (status === "registered" && (intent === "go-offline" || state.switchingAccountIds.includes(id))) return;
     state.updateRegistrationStatus(id, status);

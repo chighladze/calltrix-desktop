@@ -71,7 +71,7 @@ export function OutgoingCallStatus({ showActiveCall, onReturnToCall }: Props) {
                 ? "Ending call..."
                 : "Return to call"}
           </button>
-          <CallEncryptionLabel />
+          <CallEncryptionLabel call={activeCall} />
           <button
             type="button"
             onClick={() => void hangupCall(activeCall.callId)}

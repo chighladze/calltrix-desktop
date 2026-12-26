@@ -17,6 +17,7 @@ import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { OutgoingCallStatus } from "../components/OutgoingCallStatus";
 import { IncomingCallsRegion } from "../components/IncomingCallsRegion";
 import { RegistrationStatusButton } from "../components/RegistrationStatusButton";
+import { connectionPreset, type SipConnectionPreset } from "../utils/productCapabilities";
 import { AppNotificationRegion } from "../components/StartupRecoveryBanner";
 import { useAnswerHotkey } from "../hooks/useAnswerHotkey";
 import { useIncomingCallActionUpdates } from "../hooks/useIncomingCallActionUpdates";
@@ -296,6 +297,7 @@ export function AppLayout() {
     <div className="flex flex-col h-screen text-white bg-transparent">
       <TitleBar
         registrationStatus={currentStatus}
+        preset={selectedAccount && connectionPreset(selectedAccount)}
         errorMessage={errorMessage}
         operationError={
           disconnectFailure ?? (connectActionError?.accountId === selectedAccountId ? connectActionError.message : null)
@@ -356,6 +358,7 @@ export function AppLayout() {
 }
 
 function TitleBar({
+  preset,
   registrationStatus,
   errorMessage,
   operationError,
@@ -371,6 +374,7 @@ function TitleBar({
   onToggleNotes,
 }: {
   registrationStatus: RegistrationStatus;
+  preset?: SipConnectionPreset;
   errorMessage: string | null;
   operationError: string | null;
   pendingStatusAction: RegistrationStatusAction | null;
@@ -487,6 +491,7 @@ function TitleBar({
         />
 
         <RegistrationStatusButton
+          preset={preset}
           status={registrationStatus}
           canToggle={canToggleStatus}
           pendingAction={pendingStatusAction}

@@ -115,8 +115,8 @@ export function AboutPage() {
               <ShieldCheck size={16} className="text-surface-400 mt-0.5 shrink-0" />
               <p className="text-[11px] sm:text-xs text-surface-400 leading-relaxed">
                 Calltrix is free open-source software licensed under the MIT License. Version{" "}
-                {version} is a Windows alpha with UDP signaling and unencrypted G.711 audio; review
-                the compatibility matrix before deployment.
+                {version} is a Windows alpha. New accounts require TLS and SRTP by default.
+                Review the compatibility matrix before deployment.
               </p>
             </div>
           </div>

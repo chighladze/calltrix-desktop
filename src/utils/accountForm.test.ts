@@ -8,7 +8,9 @@ import {
   firstAccountFormErrorField,
   getAccountBackendFieldErrors,
   validateAccountForm,
+  withConnectionPreset,
 } from "./accountForm";
+import { CONNECTION_PRESETS } from "./productCapabilities";
 
 function validForm() {
   return {
@@ -50,6 +52,8 @@ describe("SIP account form", () => {
 
     expect(accountToFormValues(account)).toMatchObject({
       port: "5070",
+      transport: "udp",
+      srtp: "disabled",
       password: "",
       keepAlive: "25",
       registerRefresh: "600",
@@ -60,7 +64,9 @@ describe("SIP account form", () => {
     expect(accountFormToPayload(validForm())).toMatchObject({
       label: "Work",
       server: "pbx.example.invalid",
-      port: 5060,
+      port: 5061,
+      transport: "tls",
+      srtp: "required",
       username: "1001",
       password: " password with spaces ",
       domain: "example.invalid",
@@ -70,6 +76,20 @@ describe("SIP account form", () => {
       keepAlive: 15,
       registerRefresh: 300,
     });
+  });
+
+  it("changes transport and media together, preserving nonstandard ports", () => {
+    const [secure, tlsOnly, udp] = CONNECTION_PRESETS;
+    const compatibility = withConnectionPreset(validForm(), udp);
+    expect(accountFormToPayload(compatibility)).toMatchObject({
+      port: 5060, transport: "udp", srtp: "disabled",
+    });
+    expect(withConnectionPreset(compatibility, secure)).toEqual(validForm());
+    expect(accountFormToPayload(withConnectionPreset(compatibility, tlsOnly))).toMatchObject({
+      port: 5061, transport: "tls", srtp: "disabled",
+    });
+    expect(withConnectionPreset({ ...compatibility, port: "5150" }, secure).port).toBe("5150");
+    expect(withConnectionPreset({ ...validForm(), port: "5443" }, udp).port).toBe("5443");
   });
 
   it("accepts disabled or bounded keep-alive and rejects invalid numeric drafts", () => {
@@ -145,6 +165,10 @@ describe("SIP account form", () => {
     const values = accountToFormValues(account);
 
     expect(accountAuthenticationBindingChanged(account, values)).toBe(false);
+    expect(accountAuthenticationBindingChanged(account, { ...values, transport: "tls" })).toBe(true);
+    expect(accountAuthenticationBindingChanged(
+      { ...account, transport: "tls" }, { ...values, transport: "tls", srtp: "required" },
+    )).toBe(true);
     expect(
       accountAuthenticationBindingChanged(account, { ...values, server: "other.example.invalid" })
     ).toBe(true);

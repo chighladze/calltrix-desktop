@@ -53,7 +53,7 @@ impl InviteEnvelopeError {
     }
 }
 
-#[derive(Debug)]
+#[cfg_attr(test, derive(Debug))]
 struct ParsedInviteEnvelope<'a> {
     call_id: &'a str,
     from: &'a str,
@@ -65,7 +65,10 @@ struct ParsedInviteEnvelope<'a> {
     body: &'a str,
 }
 
-fn parse_invite_envelope(msg: &str) -> Result<ParsedInviteEnvelope<'_>, InviteEnvelopeError> {
+fn parse_invite_envelope_for_transport(
+    msg: &str,
+    tls: bool,
+) -> Result<ParsedInviteEnvelope<'_>, InviteEnvelopeError> {
     let mut request_line = msg
         .lines()
         .next()
@@ -85,11 +88,9 @@ fn parse_invite_envelope(msg: &str) -> Result<ParsedInviteEnvelope<'_>, InviteEn
     }
 
     let via = extract_header(msg, "Via").ok_or(InviteEnvelopeError::BadRequest)?;
-    if !via
-        .split_whitespace()
-        .next()
-        .is_some_and(|transport| transport.eq_ignore_ascii_case("SIP/2.0/UDP"))
-    {
+    if !via.split_whitespace().next().is_some_and(|transport| {
+        transport.eq_ignore_ascii_case(if tls { "SIP/2.0/TLS" } else { "SIP/2.0/UDP" })
+    }) {
         return Err(InviteEnvelopeError::BadRequest);
     }
     let via_branch = extract_param(via, "branch")
@@ -117,6 +118,10 @@ fn parse_invite_envelope(msg: &str) -> Result<ParsedInviteEnvelope<'_>, InviteEn
         || call_id.len() > 256
         || from.len() > 1024
         || to.len() > 1024
+        || from
+            .chars()
+            .chain(to.chars())
+            .any(|ch| ch.is_control() && ch != '\t')
         || call_id.chars().any(char::is_whitespace)
     {
         return Err(InviteEnvelopeError::BadRequest);
@@ -185,7 +190,7 @@ impl SipEngine {
     // ---------- Incoming Requests ----------
 
     pub(super) fn handle_incoming_invite_or_reinvite(self: &Arc<Self>, msg: &str, src: SocketAddr) {
-        let envelope = match parse_invite_envelope(msg) {
+        let envelope = match parse_invite_envelope_for_transport(msg, super::wire::is_tls(src)) {
             Ok(envelope) => envelope,
             Err(error) => {
                 if self.is_trusted_signaling_peer(src) {
@@ -244,10 +249,14 @@ impl SipEngine {
                                 .as_deref()
                                 == Some(envelope.via_branch.as_str())
                         })
-                        .map(|cached| cached.response.clone());
-                    let source_trusted = call
-                        .remote_addr
-                        .is_some_and(|remote| remote.ip() == src.ip());
+                        .map(|cached| zeroize::Zeroizing::new(cached.response.clone()));
+                    let source_trusted = call.remote_addr.is_some_and(|remote| {
+                        if super::wire::is_tls(remote) {
+                            remote == src
+                        } else {
+                            remote.ip() == src.ip()
+                        }
+                    });
                     (*id, disposition, cached_response, source_trusted)
                 })
         };
@@ -262,7 +271,7 @@ impl SipEngine {
                 }
             }
             Some((call_id, IncomingInviteDisposition::NewReinvite, _, true)) => {
-                self.handle_re_invite(call_id, msg, src, request_cseq);
+                self.handle_re_invite(call_id, msg, src, request_cseq, envelope.body);
             }
             Some((_, IncomingInviteDisposition::Retransmission, None, true))
             | Some((_, IncomingInviteDisposition::InvalidDialog, _, true)) => {
@@ -306,11 +315,11 @@ impl SipEngine {
                     }
                 }
             }
-            None => self.handle_incoming_invite(msg, src),
+            None => self.handle_incoming_invite(msg, src, envelope.body),
         }
     }
 
-    fn handle_incoming_invite(self: &Arc<Self>, msg: &str, src: SocketAddr) {
+    fn handle_incoming_invite(self: &Arc<Self>, msg: &str, src: SocketAddr, body: &str) {
         let Some(socket) = &self.socket else { return };
 
         let inbound_account = match self.classify_inbound_request(msg, src) {
@@ -381,9 +390,6 @@ impl SipEngine {
             .and_then(|via| extract_param(via, "branch"))
             .unwrap_or_default();
 
-        // Extract SDP body
-        let sdp = msg.find("\r\n\r\n").map(|pos| msg[pos + 4..].to_string());
-
         let account_id = inbound_account.account_id;
         let local_user = inbound_account.local_user;
         let local_domain = inbound_account.local_domain;
@@ -405,7 +411,7 @@ impl SipEngine {
                     "SIP/2.0 486 Busy Here\r\n\
                      {via_headers}\
                      From: {from}\r\n\
-                     To: <sip:{local_user}@{local_domain}>;tag={local_tag}\r\n\
+                     To: {to};tag={local_tag}\r\n\
                      Call-ID: {call_id_h}\r\n\
                      CSeq: {invite_cseq} INVITE\r\n\
                      User-Agent: Calltrix/0.1.0\r\n\
@@ -422,7 +428,7 @@ impl SipEngine {
                     "SIP/2.0 603 Decline\r\n\
                      {via_headers}\
                      From: {from}\r\n\
-                     To: <sip:{local_user}@{local_domain}>;tag={local_tag}\r\n\
+                     To: {to};tag={local_tag}\r\n\
                      Call-ID: {call_id_h}\r\n\
                      CSeq: {invite_cseq} INVITE\r\n\
                      User-Agent: Calltrix/0.1.0\r\n\
@@ -441,7 +447,7 @@ impl SipEngine {
                         "SIP/2.0 486 Busy Here\r\n\
                          {via_headers}\
                          From: {from}\r\n\
-                         To: <sip:{local_user}@{local_domain}>;tag={local_tag}\r\n\
+                         To: {to};tag={local_tag}\r\n\
                          Call-ID: {call_id_h}\r\n\
                         CSeq: {invite_cseq} INVITE\r\n\
                          User-Agent: Calltrix/0.1.0\r\n\
@@ -461,7 +467,7 @@ impl SipEngine {
                         "SIP/2.0 486 Busy Here\r\n\
                          {via_headers}\
                          From: {from}\r\n\
-                         To: <sip:{local_user}@{local_domain}>;tag={local_tag}\r\n\
+                         To: {to};tag={local_tag}\r\n\
                          Call-ID: {call_id_h}\r\n\
                         CSeq: {invite_cseq} INVITE\r\n\
                          User-Agent: Calltrix/0.1.0\r\n\
@@ -477,19 +483,27 @@ impl SipEngine {
         // answer paths repeat this check against fresh settings so a codec
         // preference change while ringing still fails closed.
         let negotiation_settings = self.get_current_settings().unwrap_or_default();
-        let incoming_sdp = sdp.as_deref().unwrap_or_default();
         let preferred_codecs = preferred_audio_codecs(&negotiation_settings);
-        let Some(initial_offer) = negotiate_incoming_audio_offer(
-            incoming_sdp,
-            &extract_sdp_connection(incoming_sdp),
-            &preferred_codecs,
-            negotiation_settings.force_codec,
-        ) else {
+        let Some((audio_security, incoming_sdp, initial_offer)) =
+            super::sdes::AudioSecurity::incoming(
+                &inbound_account.srtp,
+                super::wire::is_tls(src),
+                body,
+            )
+            .and_then(|(security, codec_sdp)| {
+                let offer = negotiate_incoming_audio_offer(
+                    &codec_sdp,
+                    &extract_sdp_connection(&codec_sdp),
+                    &preferred_codecs,
+                    negotiation_settings.force_codec,
+                )?;
+                Some((security, codec_sdp, offer))
+            })
+        else {
             let response = build_invite_not_acceptable_response(
                 &via_headers,
                 from,
-                &local_user,
-                &local_domain,
+                to,
                 &local_tag,
                 call_id_h,
                 invite_cseq,
@@ -502,9 +516,9 @@ impl SipEngine {
         };
         let initial_remote_rtp_addr = initial_offer.remote_addr;
         let initial_negotiated_codec = initial_offer.codec;
+        let sdp = Some(incoming_sdp);
 
-        let ip = self.contact_ip();
-        let port = self.local_port();
+        let (ip, port) = self.signaling_contact(src);
 
         // Send 100 Trying
         let trying = format!(
@@ -524,7 +538,7 @@ impl SipEngine {
             "SIP/2.0 180 Ringing\r\n\
              {via_headers}\
              From: {from}\r\n\
-             To: <sip:{local_user}@{local_domain}>;tag={local_tag}\r\n\
+             To: {to};tag={local_tag}\r\n\
              Call-ID: {call_id_h}\r\n\
                CSeq: {invite_cseq} INVITE\r\n\
              Contact: <sip:{local_user}@{ip}:{port}>\r\n\
@@ -552,7 +566,7 @@ impl SipEngine {
             "SIP/2.0 480 Temporarily Unavailable\r\n\
              {via_headers}\
              From: {from}\r\n\
-             To: <sip:{local_user}@{local_domain}>;tag={local_tag}\r\n\
+             To: {to};tag={local_tag}\r\n\
              Call-ID: {call_id_h}\r\n\
              CSeq: {invite_cseq} INVITE\r\n\
              User-Agent: Calltrix/0.1.0\r\n\
@@ -574,6 +588,7 @@ impl SipEngine {
             remote_invite_cseq: invite_cseq,
             last_remote_bye_cseq: None,
             pending_answer: None,
+            tls_answer_media: None,
             completed_acks: Default::default(),
             answer_cancel: None,
             last_rejected_invite_response: None,
@@ -617,6 +632,8 @@ impl SipEngine {
             incoming_from: Some(from.to_string()),
             incoming_to: Some(to.to_string()),
             incoming_sdp: sdp,
+            audio_security,
+            media_error: None,
             remote_addr: Some(src),
             negotiated_remote_rtp_addr: Some(initial_remote_rtp_addr),
             negotiated_codec: initial_negotiated_codec,
@@ -673,7 +690,14 @@ impl SipEngine {
         }
     }
 
-    fn handle_re_invite(&self, call_id: u32, msg: &str, src: SocketAddr, request_cseq: u32) {
+    fn handle_re_invite(
+        &self,
+        call_id: u32,
+        msg: &str,
+        src: SocketAddr,
+        request_cseq: u32,
+        body: &str,
+    ) {
         let Some(socket) = &self.socket else { return };
         let via_headers = collect_via_headers(msg);
         let from = extract_header(msg, "From").unwrap_or_default();
@@ -682,18 +706,25 @@ impl SipEngine {
         let call_id_h = extract_header(msg, "Call-ID").unwrap_or_default();
         let settings = self.get_current_settings().unwrap_or_default();
         let preferred_codecs = preferred_audio_codecs(&settings);
-        let body = msg
-            .find("\r\n\r\n")
-            .map(|start| &msg[start + 4..])
-            .filter(|body| !body.trim().is_empty());
+        let body = (!body.trim().is_empty()).then_some(body);
 
-        let existing_remote_rtp_addr = {
+        let (existing_remote_rtp_addr, checked) = {
             let calls = self.calls.read();
-            calls
-                .get(&call_id)
-                .and_then(|call| call.negotiated_remote_rtp_addr)
+            let Some(call) = calls.get(&call_id) else {
+                return;
+            };
+            if call.audio_security.required()
+                && (!super::wire::is_tls(src) || call.remote_addr != Some(src))
+            {
+                return;
+            }
+            (
+                call.negotiated_remote_rtp_addr,
+                body.and_then(|sdp| call.audio_security.remote_sdp(sdp, false)),
+            )
         };
-        let negotiation = body.and_then(|sdp| {
+        let negotiation = checked.and_then(|checked| {
+            let sdp = checked.codec_sdp.as_str();
             let remote_ip = extract_sdp_connection(sdp);
             if let Some(existing_remote_rtp_addr) = existing_remote_rtp_addr {
                 negotiate_incoming_reinvite_audio_offer(
@@ -713,10 +744,9 @@ impl SipEngine {
             }
         });
 
-        let ip = self.contact_ip();
-        let port = self.local_port();
+        let (ip, port) = self.signaling_contact(src);
 
-        let (response, emitted_state) = {
+        let (response_len, emitted_state) = {
             let mut calls = self.calls.write();
             let Some(call) = calls.get_mut(&call_id) else {
                 return;
@@ -759,7 +789,7 @@ impl SipEngine {
             } else if let (Some(remote_offer), Some(rtp)) = (negotiation, call.rtp_session.clone())
             {
                 let media_permissions = remote_offer.local_media_permissions;
-                call.sdp_session_ver = call.sdp_session_ver.saturating_add(1);
+                let answer_version = call.sdp_session_ver.saturating_add(1);
                 let video_mline = body
                     .filter(|sdp| sdp_has_active_video_media(sdp))
                     .and_then(|_| build_rejected_video_mline(&settings));
@@ -772,16 +802,18 @@ impl SipEngine {
                     remote_offer.answer_direction
                 };
                 let sdp = build_sdp_ex(
+                    &call.audio_security,
                     &ip,
                     rtp.local_port(),
                     &[remote_offer.codec],
                     answer_direction,
                     call.sdp_session_id,
-                    call.sdp_session_ver,
+                    answer_version,
                     should_advertise_telephone_event(&settings),
                     video_mline.as_deref(),
                 );
-                let response = format!(
+                let sdp = sdp.as_str();
+                let mut response = format!(
                     "SIP/2.0 200 OK\r\n\
                      {via_headers}\
                      From: {from}\r\n\
@@ -800,20 +832,28 @@ impl SipEngine {
                 // On send failure a repeated offer can be processed again.
                 if !matches!(socket.try_send_to(response.as_bytes(), src), Ok(n) if n == response.len())
                 {
+                    zeroize::Zeroize::zeroize(&mut response);
                     warn!("[SIP] Re-INVITE answer send failed");
                     return;
                 }
+                call.sdp_session_ver = answer_version;
                 call.pending_answer = Some(super::answer::PendingAnswer::new(
                     Instant::now(),
                     request_cseq,
                     src,
                 ));
-                rtp.set_remote_addr(remote_offer.remote_addr);
-                rtp.set_codec(remote_offer.codec);
-                rtp.set_media_permissions(
-                    media_permissions.tx_enabled,
-                    media_permissions.rx_enabled,
-                );
+                rtp.set_media_permissions(false, false);
+                if super::wire::is_tls(src) {
+                    call.tls_answer_media =
+                        Some(super::types::TlsAnswerMedia::Reinvite(remote_offer));
+                } else {
+                    rtp.set_remote_addr(remote_offer.remote_addr);
+                    rtp.set_codec(remote_offer.codec);
+                    rtp.set_media_permissions(
+                        media_permissions.tx_enabled,
+                        media_permissions.rx_enabled,
+                    );
+                }
                 call.negotiated_remote_rtp_addr = Some(remote_offer.remote_addr);
                 call.negotiated_codec = remote_offer.codec;
                 call.remote_media_direction = remote_offer.remote_direction;
@@ -850,18 +890,19 @@ impl SipEngine {
             };
 
             call.remote_invite_cseq = request_cseq;
+            let response_len = response.len();
             let cached = CachedInviteResponse {
                 cseq: request_cseq,
-                response: response.clone(),
+                response,
             };
             if state_after.is_none() {
+                let _ = socket.try_send_to(cached.response.as_bytes(), src);
                 call.last_rejected_invite_response = Some(cached);
-                let _ = socket.try_send_to(response.as_bytes(), src);
             } else {
                 call.last_incoming_invite_response = Some(cached);
                 call.last_rejected_invite_response = None;
             }
-            (response, state_after)
+            (response_len, state_after)
         };
 
         match emitted_state {
@@ -871,14 +912,18 @@ impl SipEngine {
         }
         debug!(
             "[SIP] Sent re-INVITE response for call {call_id} ({} bytes)",
-            response.len()
+            response_len
         );
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_invite_envelope, InviteEnvelopeError};
+    use super::{parse_invite_envelope_for_transport, InviteEnvelopeError, ParsedInviteEnvelope};
+
+    fn parse_invite_envelope(msg: &str) -> Result<ParsedInviteEnvelope<'_>, InviteEnvelopeError> {
+        parse_invite_envelope_for_transport(msg, false)
+    }
     use crate::sip::dialog::tests::request;
     use tokio::net::UdpSocket;
 
@@ -905,6 +950,40 @@ Content-Type: application/sdp\r\n\
             .unwrap()
             .unwrap();
         String::from_utf8(bytes[..n].to_vec()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn incoming_responses_keep_alias_display_names_and_header_parameters() {
+        use crate::models::CallState;
+        use crate::sip::dialog::tests::offline_dialog;
+        use crate::sip::parsing::extract_single_header;
+        let (engine, peer) = offline_dialog(CallState::Ringing).await;
+        engine.calls.write().clear();
+        let from = "\"Caller\" <sip:1002@pbx.example>;tag=remote-tag;custom=abc";
+        let to = "\"Reception\" <sip:help@example.net>;custom=def";
+        let body = "v=0\r\nc=IN IP4 127.0.0.1\r\nm=audio 4000 RTP/AVP 0\r\na=sendrecv\r\n";
+        let packet = invite("", body)
+            .replace(
+                "INVITE sip:1001@pbx.example",
+                "INVITE sip:alice@example.com",
+            )
+            .replace("<sip:1002@pbx.example>;tag=remote-tag", from)
+            .replace("<sip:1001@pbx.example>", to);
+        engine.handle_incoming_invite_or_reinvite(&packet, peer.local_addr().unwrap());
+        let trying = receive(&peer).await;
+        let ringing = receive(&peer).await;
+        let id = engine.get_active_calls()[0].call_id;
+        let tagged_to = format!("{to};tag={}", engine.calls.read()[&id].local_tag);
+        engine.hangup_call(id).unwrap();
+        let declined = receive(&peer).await;
+        for (packet, code) in [(trying, 100), (ringing, 180), (declined, 486)] {
+            assert!(packet.starts_with(&format!("SIP/2.0 {code} ")));
+            assert_eq!(extract_single_header(&packet, "From"), Some(from));
+            assert_eq!(
+                extract_single_header(&packet, "To"),
+                Some(tagged_to.as_str())
+            );
+        }
     }
 
     #[tokio::test]
@@ -1020,6 +1099,15 @@ Content-Type: application/sdp\r\n\
         assert_eq!(evidence.end_source, Some(CallActionSource::IncomingWindow));
         assert_eq!(evidence.answer_source, None);
         assert_eq!(evidence.furthest_stage, Some(CallProgressStage::Ringing));
+    }
+
+    #[test]
+    fn via_transport_must_match_the_receiving_flow() {
+        let udp = invite("", "v=0\r\n");
+        let tls = udp.replace("SIP/2.0/UDP", "SIP/2.0/TLS");
+        assert!(parse_invite_envelope_for_transport(&tls, true).is_ok());
+        assert!(parse_invite_envelope_for_transport(&tls, false).is_err());
+        assert!(parse_invite_envelope_for_transport(&udp, true).is_err());
     }
 
     #[test]

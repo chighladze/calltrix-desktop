@@ -76,7 +76,8 @@ import { closeIncomingCallPopupReliably, getOpenIncomingCallPopups } from "../ut
 import { appNotificationReducer, createAppNotificationState } from "../utils/appNotifications";
 
 function call(callId: number, state: ActiveCall["state"], direction: ActiveCall["direction"] = "outgoing"): ActiveCall {
-  return { ...activeCallFixture, id: `${callId}`, callId, state, direction, isRecording: false, connectedAt: null };
+  return { ...activeCallFixture, id: `${callId}`, callId, state, direction, isRecording: false,
+    isEncrypted: false, mediaSecurity: undefined, connectedAt: null };
 }
 let renderer: ReactTestRenderer | undefined;
 function Harness() {
@@ -120,6 +121,45 @@ afterEach(() => {
   renderer = undefined;
   vi.restoreAllMocks();
   vi.useRealTimers();
+});
+
+it("uses confirmed poll and push security only for the matching established call", async () => {
+  pollEvents.mockResolvedValueOnce([
+    { callId: 1531, state: "connected", mediaSecurity: "tlsSrtp" },
+    { callId: 1532, state: "early", mediaSecurity: "tlsSrtp" },
+  ]);
+  await mount([call(1531, "dialing"), call(1532, "dialing")]);
+  const first = () => useCallStore.getState().activeCalls[0];
+  const second = () => useCallStore.getState().activeCalls[1];
+  expect(first()).toMatchObject({ mediaSecurity: "tlsSrtp", isEncrypted: true });
+  expect(second().mediaSecurity).toBeUndefined();
+  await emit("sip-call-state", { callId: 1532, state: "connected", mediaSecurity: "unknown" });
+  expect(second().mediaSecurity).toBeUndefined();
+  await emit("sip-call-state", { callId: 1532, state: "connected", mediaSecurity: "tlsRtp" });
+  expect(second()).toMatchObject({ mediaSecurity: "tlsRtp", isEncrypted: false });
+  await emit("sip-call-state", { callId: 1531, state: "onHold" });
+  expect(first()).toMatchObject({ mediaSecurity: "tlsSrtp", isEncrypted: true });
+});
+
+it("maps only the expected polled outgoing disconnect to secure audio guidance", async () => {
+  const failure = { callId: 1533, state: "disconnected", mediaError: "secureAudioNegotiationFailed" };
+  pollEvents.mockResolvedValueOnce([failure]);
+  await mount([call(1533, "dialing")]);
+  expect(useCallStore.getState().callActionError).toContain("mandatory SDES-SRTP and G.711");
+  expect(sounds.startBusyTone).not.toHaveBeenCalled();
+  useCallStore.getState().setCallActionError(null);
+  await emit("sip-call-state", failure);
+  expect(useCallStore.getState().callActionError).toBeNull();
+});
+
+it("ignores unrelated media failures and unknown server error text", async () => {
+  await mount([call(1534, "ringing", "incoming"), call(1535, "dialing")]);
+  const failure = { state: "disconnected", mediaError: "secureAudioNegotiationFailed" };
+  await emit("sip-call-state", { ...failure, callId: 1534 });
+  await emit("sip-call-state", { ...failure, callId: 1536 });
+  await emit("sip-call-state", { ...failure, callId: 1535, state: "early" });
+  await emit("sip-call-state", { ...failure, callId: 1535, mediaError: "private.example.invalid" });
+  expect(useCallStore.getState().callActionError).toBeNull();
 });
 
 it("passes the reason for an unconfirmed disconnect from the SIP event to the account store", async () => {

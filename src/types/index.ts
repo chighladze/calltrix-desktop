@@ -59,6 +59,18 @@ export interface AccountPayload {
   enabled: boolean;
 }
 export type CallDirection = "outgoing" | "incoming";
+export type CallMediaSecurity = "tlsSrtp" | "tlsRtp" | "udpRtp";
+
+export interface CallStateEvent {
+  callId: number;
+  state: string;
+  localVideoEnabled?: boolean;
+  remoteOfferedVideo?: boolean;
+  videoNegotiated?: boolean;
+  mediaSecurity?: CallMediaSecurity;
+  mediaError?: "secureAudioNegotiationFailed";
+}
+
 export type CallState =
   | "idle"
   | "dialing"
@@ -91,6 +103,7 @@ export interface ActiveCall {
   isOnHold: boolean;
   isRecording: boolean;
   isEncrypted: boolean;
+  mediaSecurity?: CallMediaSecurity;
   inConference: boolean;
   localVideoEnabled: boolean;
   remoteOfferedVideo: boolean;

@@ -129,7 +129,11 @@ fn parse_incoming_message<'a>(
 
     let via = extract_header(msg, "Via").ok_or(IncomingMessageError::BadRequest)?;
     if via.split_whitespace().next().map_or(true, |transport| {
-        !transport.eq_ignore_ascii_case("SIP/2.0/UDP")
+        !transport.eq_ignore_ascii_case(if super::wire::is_tls(source) {
+            "SIP/2.0/TLS"
+        } else {
+            "SIP/2.0/UDP"
+        })
     }) {
         return Err(IncomingMessageError::BadRequest);
     }
@@ -459,7 +463,7 @@ impl SipEngine {
             }
             if !self.claim_inbound_message_budget(
                 &account.account_id,
-                src.ip(),
+                super::wire::physical_peer(src).ip(),
                 parsed.content.len(),
             ) {
                 drop(cache);

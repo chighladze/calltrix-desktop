@@ -33,6 +33,15 @@ pub(super) struct HoldTransaction {
 }
 
 impl HoldTransaction {
+    fn retransmission_packet(mut packet: String, destination: SocketAddr) -> String {
+        if super::wire::is_tls(destination) {
+            // Reliable transports never use Timer A. Release SDES and
+            // Authorization bytes immediately after the first send.
+            zeroize::Zeroize::zeroize(&mut packet);
+        }
+        packet
+    }
+
     pub(super) fn new(
         target: bool,
         packet: String,
@@ -42,7 +51,7 @@ impl HoldTransaction {
     ) -> Self {
         Self {
             target,
-            packet,
+            packet: Self::retransmission_packet(packet, destination),
             destination,
             deadline: now + HOLD_TIMEOUT,
             next_send: now + INVITE_T1,
@@ -53,7 +62,7 @@ impl HoldTransaction {
     }
 
     pub(super) fn restart(&mut self, packet: String, destination: SocketAddr, now: Instant) {
-        self.packet = packet;
+        self.packet = Self::retransmission_packet(packet, destination);
         self.destination = destination;
         self.next_send = now + INVITE_T1;
         self.interval = INVITE_T1;
@@ -80,7 +89,11 @@ impl HoldTransaction {
     }
 
     fn retransmission_due(&mut self, now: Instant) -> bool {
-        if now >= self.deadline || self.provisional_received || now < self.next_send {
+        if super::wire::is_tls(self.destination)
+            || now >= self.deadline
+            || self.provisional_received
+            || now < self.next_send
+        {
             return false;
         }
         self.interval = self.interval.saturating_mul(2).min(HOLD_TIMEOUT);
@@ -266,6 +279,7 @@ pub(in crate::sip) mod tests {
                 answer_cancel: None,
                 completed_acks: Default::default(),
                 pending_answer: None,
+                tls_answer_media: None,
                 local_hold: false,
                 remote_hold: false,
                 remote_media_direction: "sendrecv",
@@ -309,6 +323,8 @@ pub(in crate::sip) mod tests {
                 incoming_from: None,
                 incoming_to: None,
                 incoming_sdp: None,
+                audio_security: Default::default(),
+                media_error: None,
                 remote_addr: Some("192.0.2.2:5060".parse().unwrap()),
                 negotiated_remote_rtp_addr: Some("192.0.2.2:4000".parse().unwrap()),
                 negotiated_codec: CodecType::PCMU,
@@ -324,6 +340,20 @@ pub(in crate::sip) mod tests {
     pub(in crate::sip) fn response(status: u16, cseq: u32, direction: &str) -> String {
         let body = format!("v=0\r\no=- 1 2 IN IP4 192.0.2.2\r\ns=-\r\nc=IN IP4 192.0.2.2\r\nt=0 0\r\nm=audio 4000 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\na=ptime:20\r\na={direction}\r\n");
         format!("SIP/2.0 {status} Test\r\nVia: SIP/2.0/UDP 192.0.2.1:5060;branch=z9hG4bK-hold\r\nFrom: <sip:local@example.invalid>;tag=local\r\nTo: <sip:peer@example.invalid>;tag=remote\r\nCall-ID: hold-test\r\nContact: <sip:peer@example.invalid>\r\nCSeq: {cseq} INVITE\r\nContent-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{body}", body.len())
+    }
+
+    #[test]
+    fn tls_hold_keeps_the_deadline_without_replaying_or_storing_sdes() {
+        let now = Instant::now();
+        let flow = "[fd43:5458::1]:5061".parse().unwrap();
+        let (tx, _rx) = oneshot::channel();
+        let mut hold = HoldTransaction::new(true, "synthetic offer".into(), flow, tx, now);
+        assert!(hold.packet.is_empty());
+        assert!(!hold.retransmission_due(now + INVITE_T1));
+        hold.restart("synthetic retry".into(), flow, now + INVITE_T1);
+        assert!(hold.packet.is_empty());
+        assert!(!hold.retransmission_due(now + Duration::from_secs(3)));
+        assert_eq!(hold.deadline, now + HOLD_TIMEOUT);
     }
 
     #[test]
@@ -434,7 +464,10 @@ pub(in crate::sip) mod tests {
     async fn next_hold_request_waits_for_previous_rpc_completion_after_final_commit() {
         let mut engine = SipEngine::without_transport_for_test();
         engine.socket = Some(std::sync::Arc::new(
-            tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap(),
+            tokio::net::UdpSocket::bind("127.0.0.1:0")
+                .await
+                .unwrap()
+                .into(),
         ));
         for target in [true, false] {
             let (mut call, mut result) = pending_call(Instant::now());

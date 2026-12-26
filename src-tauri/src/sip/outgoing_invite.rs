@@ -4,6 +4,7 @@
 use std::io;
 use std::time::{Duration, Instant};
 
+#[cfg(test)]
 use tokio::net::UdpSocket;
 
 use crate::models::CallEndReason;
@@ -29,15 +30,19 @@ impl LocalInviteOperation {
     /// with CANCEL, response matching and replacement of a challenged attempt.
     pub(super) fn send_initial(
         &mut self,
-        socket: &UdpSocket,
-        packet: String,
+        socket: &super::wire::SipSocket,
+        mut packet: String,
         now: Instant,
     ) -> io::Result<()> {
         debug_assert_eq!(self.purpose, LocalInvitePurpose::Initial);
-        ensure_complete_datagram_send(
+        let sent = ensure_complete_datagram_send(
             socket.try_send_to(packet.as_bytes(), self.attempt.identity.destination),
             packet.len(),
-        )?;
+        );
+        if super::wire::is_tls(self.attempt.identity.destination) {
+            zeroize::Zeroize::zeroize(&mut packet);
+        }
+        sent?;
         self.calling = Some(CallingInvite {
             packet,
             next_send: now + T1,
@@ -51,14 +56,14 @@ impl LocalInviteOperation {
     /// loop sends at most one datagram per attempt per pass, even after sleep.
     pub(super) fn service_initial_invite(
         &mut self,
-        socket: Option<&UdpSocket>,
+        socket: Option<&super::wire::SipSocket>,
         now: Instant,
     ) -> Option<CallEndReason> {
         let tx = self.calling.as_mut()?;
         if now >= tx.deadline {
             return Some(CallEndReason::SignalingTimeout);
         }
-        if now < tx.next_send {
+        if super::wire::is_tls(self.attempt.identity.destination) || now < tx.next_send {
             return None;
         }
         let Some(socket) = socket else {

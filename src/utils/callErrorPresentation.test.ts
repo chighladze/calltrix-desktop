@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
 import { getFriendlyCallError } from "./callErrorPresentation";
 
+it("explains incompatible security without echoing server details or suggesting fallback", () => {
+  expect(getFriendlyCallError("TLS certificate error on private.invalid")).toBe(
+    "TLS certificate verification failed. Check the registrar name and certificate trust.",
+  );
+  expect(getFriendlyCallError("TLS connection failed private.invalid")).toBe(
+    "TLS connection failed. Check the server, TLS port and network.",
+  );
+  expect(getFriendlyCallError("SRTP unavailable private.invalid")).toBe(
+    "Secure audio could not be negotiated. Check that your PBX supports mandatory SDES-SRTP and G.711.",
+  );
+});
+
 describe("call error presentation", () => {
   it("explains the dial length boundary", () => {
     expect(getFriendlyCallError("Dial target is too long")).toContain(

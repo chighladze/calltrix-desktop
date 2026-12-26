@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import { RegistrationStatusButton } from "./RegistrationStatusButton";
 import { friendlyRegistrationMessage, HANDOVER_UNCONFIRMED } from "../utils/sipRegistration";
 import { registrationActionError } from "../utils/registrationStatusToggle";
+import { CONNECTION_PRESETS } from "../utils/productCapabilities";
 
 function renderButton(
   props: Partial<Parameters<typeof RegistrationStatusButton>[0]> = {},
@@ -11,6 +12,7 @@ function renderButton(
   return renderToStaticMarkup(
     createElement(RegistrationStatusButton, {
       status: "unregistered",
+      preset: CONNECTION_PRESETS[2],
       canToggle: true,
       pendingAction: null,
       blockedByOtherAccount: false,
@@ -33,6 +35,16 @@ describe("RegistrationStatusButton", () => {
       expect(markup.match(/<button /g)).toHaveLength(1);
       expect(markup).not.toContain(' disabled=""');
     }
+  });
+
+  it("distinguishes TLS signaling alone from an SRTP requirement before connecting", () => {
+    const secure = renderButton({ preset: CONNECTION_PRESETS[0] });
+    expect(secure).not.toContain("Unencrypted");
+    expect(secure).toContain("trusted server certificate");
+    const tls = renderButton({ preset: CONNECTION_PRESETS[1] });
+    expect(tls).toContain("Plain audio");
+    expect(tls).toContain("Audio is unencrypted");
+    expect(tls).not.toContain("messages are unencrypted");
   });
 
   it("hides the connection warning when the next action cannot register", () => {

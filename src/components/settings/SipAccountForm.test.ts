@@ -23,6 +23,7 @@ function renderForm(overrides: Partial<ComponentProps<typeof SipAccountForm>> = 
       dirty: true,
       saving: false,
       onChange: vi.fn(),
+      onConnectionChange: vi.fn(),
       onBlur: vi.fn(),
       onSubmit: vi.fn(),
       onCancel: vi.fn(),
@@ -45,8 +46,14 @@ describe("SipAccountForm", () => {
     expect(markup).toContain("Allow registration");
     expect(markup).not.toContain("automatically when the application starts");
     expect(markup).toContain('type="submit"');
-    expect(markup).toContain("UDP SIP signaling and unencrypted RTP audio");
-    expect(markup).toContain("Use a trusted test network only. Calls and messages are unencrypted.");
+    expect(markup).toContain('for="account-connection"');
+    expect(markup).toContain('value="secure" selected=""');
+    expect(markup).toContain("TLS + SRTP (recommended)");
+    expect(markup).toContain("TLS only (plain audio)");
+    expect(markup).toContain("UDP + RTP (compatibility)");
+    expect(markup).toContain("trusted server certificate");
+    expect(markup).toContain("Default is 5061.");
+    expect(markup).not.toContain("Calls and messages are unencrypted.");
     expect(markup).not.toContain("Outbound proxy");
     expect(markup).not.toContain("Caller ID");
     expect(markup).not.toContain("Session Timers");

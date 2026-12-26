@@ -1,7 +1,6 @@
 import { ArrowLeft, Loader2, Plus } from "lucide-react";
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
-import { AlphaNetworkNotice } from "../../components/AlphaNetworkNotice";
 import { ConfirmDialog } from "../../components/ConfirmDialog";
 import { SipAccountCard } from "../../components/SipAccountCard";
 import { SipAccountForm } from "../../components/settings/SipAccountForm";
@@ -21,13 +20,17 @@ import {
   type AccountFormField,
   type AccountFormValues,
   validateAccountForm,
+  withConnectionPreset,
 } from "../../utils/accountForm";
 import { resolveAccountSettingsNavigation } from "../../utils/accountSettingsNavigation";
 import { accountApi } from "../../utils/api";
 import { getRegistrationStatusAction } from "../../utils/registrationStatusToggle";
-import { settingsRegistrationError } from "../../utils/sipRegistration";
+import { isTlsRegistrationError, settingsRegistrationError } from "../../utils/sipRegistration";
 import {
   applyWindowsAlphaAccountDefaults,
+  connectionPreset,
+  CONNECTION_PRESETS,
+  type SipConnectionPreset,
   getUnsupportedAccountCapabilityReasons,
 } from "../../utils/productCapabilities";
 
@@ -50,7 +53,6 @@ function emptyAccountForm(): AccountFormValues {
 }
 
 export function AccountSettingsPage() {
-  const networkNoticeId = useId();
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -72,6 +74,7 @@ export function AccountSettingsPage() {
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const saveInFlight = useRef(false);
   const formDirty = showForm && !accountFormsEqual(formData, formBaseline);
 
   const loadAccounts = useCallback(async () => {
@@ -182,7 +185,7 @@ export function AccountSettingsPage() {
       values.password.length === 0
     ) {
       errors.password =
-        "Re-enter the password when changing the registrar or authentication identity.";
+        "Re-enter the password when changing the registrar, security settings or authentication identity.";
     }
     return errors;
   }
@@ -208,13 +211,25 @@ export function AccountSettingsPage() {
     }
   }
 
+  function handleConnectionChange(preset: SipConnectionPreset, remediate = false) {
+    const next = withConnectionPreset(formData, preset);
+    setFormData(remediate ? applyWindowsAlphaAccountDefaults(next) : next);
+    const errors = validateCurrentAccountForm(next);
+    setFieldErrors((current) => ({
+      ...current,
+      port: current.port && errors.port,
+      password: current.password && errors.password,
+    }));
+    setErrorMsg(null);
+  }
+
   function handleFieldBlur(field: AccountFormField) {
     const nextError = validateCurrentAccountForm(formData)[field];
     setFieldErrors((current) => ({ ...current, [field]: nextError }));
   }
 
   async function handleSave() {
-    if (saving) return;
+    if (saveInFlight.current) return;
 
     const validationErrors = validateCurrentAccountForm(formData);
     const editedAccount = editingId
@@ -240,12 +255,16 @@ export function AccountSettingsPage() {
     const editedActiveAccount = editStatus === "registered" || editStatus === "registering";
 
     try {
+      saveInFlight.current = true;
       setSaving(true);
       setErrorMsg(null);
       setFieldErrors({});
       const payload = accountFormToPayload(formData);
       if (editingId) {
         await accountApi.update(editingId, payload);
+        if (isTlsRegistrationError(editStatus) && useAccountStore.getState().getStatus(editingId) === editStatus) {
+          updateRegistrationStatus(editingId, "unregistered");
+        }
       } else {
         await accountApi.add(payload);
       }
@@ -262,7 +281,10 @@ export function AccountSettingsPage() {
         navigate(navigationContext.returnTo, { replace: true });
       }
     } catch (error) {
-      console.error("Failed to save account:", error);
+      if (String(error).includes("This account has messages")) {
+        setErrorMsg("This account has messages. Add a new account to change the server, port, SIP transport or identity.");
+        return;
+      }
       const backendFieldErrors = getAccountBackendFieldErrors(error);
       const firstBackendField = firstAccountFormErrorField(backendFieldErrors);
       if (firstBackendField) {
@@ -275,6 +297,7 @@ export function AccountSettingsPage() {
         setErrorMsg("Account could not be saved. Review the settings and try again.");
       }
     } finally {
+      saveInFlight.current = false;
       setSaving(false);
     }
   }
@@ -359,14 +382,12 @@ export function AccountSettingsPage() {
           dirty={formDirty}
           saving={saving}
           onChange={handleFormChange}
+          onConnectionChange={handleConnectionChange}
           onBlur={handleFieldBlur}
           onSubmit={() => void handleSave()}
           onCancel={handleAccountFormBack}
-          onUseSupportedSettings={() => {
-            setFormData((current) => applyWindowsAlphaAccountDefaults(current));
-            setFieldErrors({});
-            setErrorMsg(null);
-          }}
+          onUseSupportedSettings={() =>
+            handleConnectionChange(connectionPreset(formData) ?? CONNECTION_PRESETS[0], true)}
         />
         <ConfirmDialog
           isOpen={showDiscardConfirm}
@@ -459,7 +480,6 @@ export function AccountSettingsPage() {
           </div>
         ) : (
           <div className="space-y-3">
-            <AlphaNetworkNotice id={networkNoticeId} />
             {accounts.map((account) => {
               const status =
                 registrationStatuses[account.id] ?? account.registrationStatus ?? "unregistered";
@@ -472,11 +492,6 @@ export function AccountSettingsPage() {
                   key={account.id}
                   account={account}
                   status={status}
-                  primaryDescriptionId={
-                    action === "go-online" && account.enabled && !requiresRemediation
-                      ? networkNoticeId
-                      : undefined
-                  }
                   unregisterFailureMessage={unregisterFailureMessages.get(account.id)}
                   unsupportedCapabilities={unsupportedCapabilities}
                   onEdit={() => handleEdit(account)}

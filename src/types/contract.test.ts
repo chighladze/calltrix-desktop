@@ -19,6 +19,7 @@ import declinedFixture from "../../tests/contract/call_record_declined.json";
 import accountFixture from "../../tests/contract/account.json";
 import accountPayloadFixture from "../../tests/contract/account_payload.json";
 import activeCallFixture from "../../tests/contract/active_call.json";
+import callStateEventsFixture from "../../tests/contract/call_state_events.json";
 import answerAudioFixture from "../../tests/contract/answer_audio_preferences.json";
 import callQualityFixture from "../../tests/contract/call_quality_diagnostics.json";
 import callRecordFixture from "../../tests/contract/call_record.json";
@@ -41,6 +42,7 @@ import type {
   Account,
   AccountPayload,
   ActiveCall,
+  CallStateEvent,
   AnswerAudioPreferences,
   CallQualityDiagnostics,
   CallPopupPlacement,
@@ -180,6 +182,7 @@ describe("TS ⇔ Rust contract", () => {
       isOnHold: fx.isOnHold,
       isRecording: fx.isRecording,
       isEncrypted: fx.isEncrypted,
+      mediaSecurity: "tlsSrtp",
       inConference: fx.inConference,
       localVideoEnabled: fx.localVideoEnabled,
       remoteOfferedVideo: fx.remoteOfferedVideo,
@@ -189,6 +192,18 @@ describe("TS ⇔ Rust contract", () => {
       accountId: fx.accountId,
     };
     expect(call).toEqual(fx);
+    expect(call.isEncrypted).toBe(true);
+  });
+
+  it("call state events carry negotiated security or a secure audio failure", () => {
+    const events: CallStateEvent[] = [
+      { callId: 42, state: "ringing" },
+      { callId: 42, state: "connected", mediaSecurity: "tlsSrtp" },
+      { callId: 43, state: "connected", mediaSecurity: "tlsRtp" },
+      { callId: 44, state: "onHold", mediaSecurity: "udpRtp" },
+      { callId: 45, state: "disconnected", mediaError: "secureAudioNegotiationFailed" },
+    ];
+    expect(events).toEqual(callStateEventsFixture);
   });
 
   it("AnswerAudioPreferences matches the pre-answer mute settings", () => {

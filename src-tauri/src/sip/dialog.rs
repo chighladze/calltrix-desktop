@@ -38,9 +38,18 @@ impl DialogRequestError {
     }
 }
 
+#[cfg(test)]
 fn parse_dialog_request<'a>(
     msg: &'a str,
     expected_method: &str,
+) -> Result<ParsedDialogRequest<'a>, DialogRequestError> {
+    parse_dialog_request_on(msg, expected_method, false)
+}
+
+fn parse_dialog_request_on<'a>(
+    msg: &'a str,
+    expected_method: &str,
+    tls: bool,
 ) -> Result<ParsedDialogRequest<'a>, DialogRequestError> {
     let (headers, body) = msg
         .split_once("\r\n\r\n")
@@ -105,7 +114,7 @@ fn parse_dialog_request<'a>(
 
     let top_via = extract_header(msg, "Via").ok_or(DialogRequestError::BadRequest)?;
     if top_via.split_whitespace().next().map_or(true, |transport| {
-        !transport.eq_ignore_ascii_case("SIP/2.0/UDP")
+        !transport.eq_ignore_ascii_case(if tls { "SIP/2.0/TLS" } else { "SIP/2.0/UDP" })
     }) {
         return Err(DialogRequestError::BadRequest);
     }
@@ -131,7 +140,7 @@ fn parse_dialog_request<'a>(
 
 impl SipEngine {
     pub(super) fn observe_invite_ack(&self, msg: &str, src: SocketAddr) {
-        let Ok(request) = parse_dialog_request(msg, "ACK") else {
+        let Ok(request) = parse_dialog_request_on(msg, "ACK", super::wire::is_tls(src)) else {
             return;
         };
         let remote_tag = extract_tag_from_to(request.from);
@@ -145,7 +154,8 @@ impl SipEngine {
                 && call.local_tag == local_tag
                 && call.pending_answer.as_ref().is_some_and(|answer| {
                     answer.cseq == request.cseq
-                        && answer.destination.ip() == src.ip()
+                        && (answer.destination == src
+                            || (!super::wire::is_tls(src) && answer.destination.ip() == src.ip()))
                         && (!answer.rejected
                             || call.incoming_invite_branch.as_ref() == Some(&request.via_branch))
                 })
@@ -162,7 +172,10 @@ impl SipEngine {
                 call.report.acknowledge(std::time::Instant::now());
             }
             if answer.bye_requested {
+                call.last_incoming_invite_response = None;
                 self.send_bye_for_confirmed_dialog(call, answer.destination);
+            } else if super::wire::is_tls(answer.destination) {
+                call.activate_tls_answer_on_ack();
             }
         }
     }
@@ -180,7 +193,7 @@ impl SipEngine {
         if !self.is_known_dialog_peer(src) {
             return;
         }
-        let parsed = match parse_dialog_request(msg, "BYE") {
+        let parsed = match parse_dialog_request_on(msg, "BYE", super::wire::is_tls(src)) {
             Ok(parsed) => parsed,
             Err(error) => {
                 let (status, reason) = error.response();
@@ -231,6 +244,7 @@ impl SipEngine {
                 // A remote BYE crossed a local hangup while we were waiting
                 // for ACK. Reply, but never send a second BYE or event.
                 call.pending_answer = None;
+                call.last_incoming_invite_response = None;
                 call.last_remote_bye_cseq = Some(parsed.cseq);
                 ByeOutcome::Retransmission
             } else if call.state == CallState::Disconnected
@@ -279,7 +293,7 @@ impl SipEngine {
         if !self.is_known_dialog_peer(src) {
             return;
         }
-        let parsed = match parse_dialog_request(msg, "CANCEL") {
+        let parsed = match parse_dialog_request_on(msg, "CANCEL", super::wire::is_tls(src)) {
             Ok(parsed) => parsed,
             Err(error) => {
                 let (status, reason) = error.response();
@@ -531,7 +545,9 @@ pub(super) mod tests {
     pub(in crate::sip) async fn offline_dialog(state: CallState) -> (Arc<SipEngine>, UdpSocket) {
         let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let mut engine = SipEngine::without_transport_for_test();
-        engine.socket = Some(Arc::new(UdpSocket::bind("127.0.0.1:0").await.unwrap()));
+        engine.socket = Some(Arc::new(
+            UdpSocket::bind("127.0.0.1:0").await.unwrap().into(),
+        ));
         engine.socket.as_ref().unwrap().writable().await.unwrap();
         let (mut call, _completion) = hold::tests::pending_call(Instant::now());
         call.state = state;

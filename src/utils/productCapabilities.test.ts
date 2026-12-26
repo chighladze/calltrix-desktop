@@ -1,16 +1,17 @@
 import { describe, expect, it } from "vitest";
 import {
   applyWindowsAlphaAccountDefaults,
+  CONNECTION_PRESETS,
   getUnsupportedAccountCapabilityReasons,
   isWindowsAlphaDtmfMethodSupported,
   WINDOWS_ALPHA_CAPABILITIES,
 } from "./productCapabilities";
 
 describe("Windows alpha product capabilities", () => {
-  it("exposes UDP audio-only capabilities", () => {
+  it("exposes TLS, SRTP and UDP audio-only capabilities", () => {
     expect(WINDOWS_ALPHA_CAPABILITIES.releasePlatform).toBe("windows");
-    expect(WINDOWS_ALPHA_CAPABILITIES.sipTransports).toEqual(["udp"]);
-    expect(WINDOWS_ALPHA_CAPABILITIES.srtp).toBe(false);
+    expect(WINDOWS_ALPHA_CAPABILITIES.sipTransports).toEqual(["tls", "udp"]);
+    expect(WINDOWS_ALPHA_CAPABILITIES.srtp).toBe(true);
     expect(WINDOWS_ALPHA_CAPABILITIES.videoCalls).toBe(false);
     expect(WINDOWS_ALPHA_CAPABILITIES.conferenceCalls).toBe(false);
     expect(WINDOWS_ALPHA_CAPABILITIES.blindTransfer).toBe(true);
@@ -28,7 +29,10 @@ describe("Windows alpha product capabilities", () => {
       publishPresence: true,
     };
 
-    expect(getUnsupportedAccountCapabilityReasons(legacy)).toHaveLength(6);
+    expect(getUnsupportedAccountCapabilityReasons(legacy)).toHaveLength(4);
+    expect(applyWindowsAlphaAccountDefaults(legacy)).toMatchObject({
+      transport: "tls", srtp: "required",
+    });
     expect(legacy).toEqual({
       transport: "tls",
       srtp: "required",
@@ -52,13 +56,27 @@ describe("Windows alpha product capabilities", () => {
 
     expect(reset).toEqual({
       label: "Legacy",
-      transport: "udp",
-      srtp: "disabled",
+      transport: "tls",
+      srtp: "required",
       proxy: "",
       iceEnabled: false,
       stunServer: "",
       publishPresence: false,
     });
+  });
+
+  it("allows exactly the supported pairs and preserves them during remediation", () => {
+    const base = { proxy: "", stunServer: "", iceEnabled: false, publishPresence: false };
+    for (const { transport, srtp } of CONNECTION_PRESETS) {
+      const account = { ...base, transport, srtp };
+      expect(getUnsupportedAccountCapabilityReasons(account)).toEqual([]);
+      expect(applyWindowsAlphaAccountDefaults({ ...account, iceEnabled: true })).toEqual(account);
+    }
+    for (const [transport, srtp] of [
+      ["tls", "optional"], ["udp", "required"], ["udp", "optional"], ["tcp", "disabled"],
+    ] as const) {
+      expect(getUnsupportedAccountCapabilityReasons({ ...base, transport, srtp })).toHaveLength(1);
+    }
   });
 
   it("allows only the DTMF methods implemented by the Windows alpha backend", () => {

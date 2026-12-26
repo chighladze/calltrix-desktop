@@ -10,12 +10,16 @@ import {
   WifiOff,
 } from "lucide-react";
 import type { Account, RegistrationStatus } from "../types";
+import { useId } from "react";
+import { connectionPreset } from "../utils/productCapabilities";
+import { getRegistrationStatusAction } from "../utils/registrationStatusToggle";
+import { settingsRegistrationError } from "../utils/sipRegistration";
 import { formatSipLabel } from "../utils/sipLabel";
+import { AlphaNetworkNotice } from "./AlphaNetworkNotice";
 
 interface SipAccountCardProps {
   account: Account;
   status: RegistrationStatus;
-  primaryDescriptionId?: string;
   unregisterFailureMessage?: string;
   unsupportedCapabilities: string[];
   onEdit: () => void;
@@ -85,7 +89,7 @@ function getRegistrationPresentation(
     return {
       label: "Connection error",
       actionLabel: "Retry connection",
-      description: status.error.message || "Registration failed",
+      description: settingsRegistrationError(status.error.message),
       tone: "error",
       busy: false,
     };
@@ -102,7 +106,6 @@ function getRegistrationPresentation(
 export function SipAccountCard({
   account,
   status,
-  primaryDescriptionId,
   unregisterFailureMessage,
   unsupportedCapabilities,
   onEdit,
@@ -110,6 +113,10 @@ export function SipAccountCard({
   onPrimaryAction,
 }: SipAccountCardProps) {
   const requiresRemediation = unsupportedCapabilities.length > 0;
+  const preset = connectionPreset(account);
+  const networkNoticeId = useId();
+  const showNotice = getRegistrationStatusAction(status) === "go-online" &&
+    account.enabled && !requiresRemediation && preset !== undefined;
   const needsSettingsReview = status !== "unregisterFailed" && status !== "unregistering" && (requiresRemediation || !account.enabled);
   const presentation = getRegistrationPresentation(account, status, unregisterFailureMessage);
   const isRegistered = status === "registered";
@@ -197,7 +204,7 @@ export function SipAccountCard({
               Transport
             </dt>
             <dd className="mt-0.5 text-xs font-medium text-surface-200">
-              {account.transport.toUpperCase()}
+              {preset?.label ?? account.transport.toUpperCase()}
             </dd>
           </div>
           <div className="min-w-0 rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-2">
@@ -218,6 +225,7 @@ export function SipAccountCard({
           </div>
         </dl>
 
+        {showNotice && <AlphaNetworkNotice id={networkNoticeId} preset={preset} />}
         {requiresRemediation && (
           <div
             className="mt-2 flex items-start gap-2 rounded-xl border border-warning-500/20 bg-warning-500/[0.08] px-3 py-2.5 text-warning-200"
@@ -278,7 +286,7 @@ export function SipAccountCard({
           disabled={presentation.busy}
           aria-busy={presentation.busy}
           aria-label={`${actionLabel} for ${fullLabel}`}
-          aria-describedby={primaryDescriptionId}
+          aria-describedby={showNotice ? networkNoticeId : undefined}
           className={clsx(
             "flex h-9 w-full items-center justify-center gap-2 rounded-xl border text-xs font-semibold transition-all",
             "focus:outline-none focus-visible:ring-2 focus-visible:ring-primary-400/60 disabled:cursor-wait disabled:opacity-65",

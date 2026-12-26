@@ -22,7 +22,8 @@ function history(number: string): CallRecord[] {
   return [{ id: "history-1", remoteName: "", remoteNumber: number, callType: "outgoing", startedAt: "2026-01-01T10:00:00Z", durationSecs: 10, accountId: account.id }];
 }
 function active(number: string): ActiveCall {
-  return { ...activeCallFixture, callId: 42, remoteNumber: number, direction: "outgoing", state: "connected", isRecording: false };
+  return { ...activeCallFixture, callId: 42, remoteNumber: number, direction: "outgoing",
+    state: "connected", isRecording: false, mediaSecurity: "udpRtp", isEncrypted: false };
 }
 function deferred<T>() {
   let resolve!: (value: T) => void;

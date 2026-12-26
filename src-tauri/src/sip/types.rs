@@ -10,6 +10,13 @@ use crate::rtp::codec::CodecType;
 use crate::rtp::session::RtpSession;
 use crate::rtp::video_session::VideoRtpSession;
 
+/// TLS queue acceptance cannot prove the peer received our SDP. Keep the
+/// corresponding RTP transition closed until the matching dialog ACK.
+pub(super) enum TlsAnswerMedia {
+    Initial(super::sdp::LocalMediaPermissions),
+    Reinvite(super::sdp::IncomingAudioOffer),
+}
+
 pub(super) struct SipCall {
     pub(super) call_id: u32,
     pub(super) report: super::call_report::CallReportTrace,
@@ -38,6 +45,7 @@ pub(super) struct SipCall {
     /// response must not displace the 200 still being retransmitted for ACK.
     pub(super) last_rejected_invite_response: Option<CachedInviteResponse>,
     pub(super) pending_answer: Option<super::answer::PendingAnswer>,
+    pub(super) tls_answer_media: Option<TlsAnswerMedia>,
     pub(super) completed_acks: super::completed_ack::CompletedAcks,
     pub(super) answer_cancel: Option<tokio::sync::oneshot::Sender<()>>,
     /// Local user hold policy. This is deliberately independent from the
@@ -104,6 +112,8 @@ pub(super) struct SipCall {
     pub(super) incoming_from: Option<String>,
     pub(super) incoming_to: Option<String>,
     pub(super) incoming_sdp: Option<String>,
+    pub(super) audio_security: super::sdes::AudioSecurity,
+    pub(super) media_error: Option<crate::models::CallMediaError>,
     pub(super) remote_addr: Option<SocketAddr>,
     pub(super) negotiated_remote_rtp_addr: Option<SocketAddr>,
     pub(super) negotiated_codec: CodecType,
@@ -183,7 +193,11 @@ impl LocalInviteOperation {
     pub(super) fn matches_response(&self, cseq: u32, via_branch: &str, source: SocketAddr) -> bool {
         self.attempt.identity.cseq == cseq
             && self.attempt.identity.via_branch == via_branch
-            && self.attempt.identity.destination.ip() == source.ip()
+            && if super::wire::is_tls(self.attempt.identity.destination) {
+                self.attempt.identity.destination == source
+            } else {
+                self.attempt.identity.destination.ip() == source.ip()
+            }
     }
 
     pub(super) fn replace_attempt(
@@ -263,10 +277,16 @@ pub(super) enum ReferEvent {
     },
 }
 
-#[derive(Debug, Clone)]
 pub(super) struct CachedInviteResponse {
     pub(super) cseq: u32,
     pub(super) response: String,
+}
+
+impl Drop for CachedInviteResponse {
+    fn drop(&mut self) {
+        // A retransmitted 200 must be byte-identical, including SDES.
+        zeroize::Zeroize::zeroize(&mut self.response);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -380,6 +400,8 @@ pub enum SipEvent {
     CallState {
         call_id: u32,
         state: String,
+        media_security: Option<crate::models::CallMediaSecurity>,
+        media_error: Option<crate::models::CallMediaError>,
         completed_history: Option<Box<CompletedCallHistory>>,
         local_video_enabled: Option<bool>,
         remote_offered_video: Option<bool>,

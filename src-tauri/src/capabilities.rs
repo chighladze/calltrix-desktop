@@ -27,11 +27,12 @@ fn validate_account_capability_values(
     stun_server: &str,
     publish_presence: bool,
 ) -> Result<(), String> {
-    if *transport != Transport::Udp {
-        return Err("Windows alpha supports UDP SIP transport only".to_string());
-    }
-    if *srtp != SrtpMode::Disabled {
-        return Err("SRTP is not available in the Windows alpha".to_string());
+    if !matches!(
+        (transport, srtp),
+        (Transport::Udp, SrtpMode::Disabled)
+            | (Transport::Tls, SrtpMode::Disabled | SrtpMode::Required)
+    ) {
+        return Err("Choose TLS with required SRTP, TLS with RTP or UDP with RTP".to_string());
     }
     if !proxy.trim().is_empty() {
         return Err("Outbound SIP proxy is not available in the Windows alpha".to_string());
@@ -160,11 +161,22 @@ mod tests {
     }
 
     #[test]
-    fn windows_alpha_rejects_tcp_and_tls() {
-        for transport in [Transport::Tcp, Transport::Tls] {
-            let mut payload = supported_payload();
-            payload.transport = transport;
-            assert!(validate_account_payload_capabilities(&payload).is_err());
+    fn only_explicit_security_profiles_are_supported() {
+        for transport in [Transport::Tcp, Transport::Tls, Transport::Udp] {
+            for mode in [SrtpMode::Disabled, SrtpMode::Required, SrtpMode::Optional] {
+                let mut payload = supported_payload();
+                payload.transport = transport.clone();
+                payload.srtp = mode;
+                let allowed = match transport {
+                    Transport::Tcp => false,
+                    Transport::Udp => payload.srtp == SrtpMode::Disabled,
+                    Transport::Tls => payload.srtp != SrtpMode::Optional,
+                };
+                assert_eq!(
+                    validate_account_payload_capabilities(&payload).is_ok(),
+                    allowed
+                );
+            }
         }
     }
 

@@ -4,8 +4,8 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use super::wire::SipSocket;
 use parking_lot::RwLock;
-use tokio::net::UdpSocket;
 use tokio::sync::mpsc;
 use tracing::{error, info, warn};
 
@@ -111,12 +111,13 @@ pub struct SipEngine {
     pub(super) running: Arc<AtomicBool>,
     pub(super) next_call_id: AtomicU32,
     pub(super) calls: Arc<RwLock<HashMap<u32, SipCall>>>,
-    pub(super) socket: Option<Arc<UdpSocket>>,
+    pub(super) socket: Option<Arc<SipSocket>>,
     pub(super) local_ip: String,
     pub(super) event_tx: mpsc::Sender<SipEvent>,
     pub(super) event_rx: Arc<tokio::sync::Mutex<mpsc::Receiver<SipEvent>>>,
     pub(super) pending_events: Arc<RwLock<VecDeque<CallStateEvent>>>,
     pub(super) registered_accounts: Arc<RwLock<HashMap<String, RegistrationContext>>>,
+    pub(super) lost_tls_binding: Arc<RwLock<Option<super::tls_lifecycle::LostBinding>>>,
     pub(super) pending_messages: Arc<RwLock<HashMap<String, PendingMessageTransaction>>>,
     pub(super) inbound_message_responses:
         Arc<RwLock<HashMap<InboundMessageTransactionKey, CachedMessageResponse>>>,
@@ -164,14 +165,14 @@ impl SipEngine {
             match tokio::net::UdpSocket::bind(&bind_addr).await {
                 Ok(ts) => {
                     info!("[SIP] UDP signaling socket bound");
-                    Some(Arc::new(ts))
+                    Some(Arc::new(SipSocket::from(ts)))
                 }
                 Err(_) => {
                     warn!("[SIP] Preferred source port unavailable; using an ephemeral port");
                     match tokio::net::UdpSocket::bind("0.0.0.0:0").await {
                         Ok(ts) => {
                             info!("[SIP] Fallback UDP signaling socket bound");
-                            Some(Arc::new(ts))
+                            Some(Arc::new(SipSocket::from(ts)))
                         }
                         Err(_) => {
                             error!("[SIP] Failed to bind a UDP signaling socket");
@@ -192,6 +193,7 @@ impl SipEngine {
             event_rx: Arc::new(tokio::sync::Mutex::new(event_rx)),
             pending_events: Arc::new(RwLock::new(VecDeque::new())),
             registered_accounts: Arc::new(RwLock::new(HashMap::new())),
+            lost_tls_binding: Arc::default(),
             pending_messages: Arc::new(RwLock::new(HashMap::new())),
             inbound_message_responses: Arc::new(RwLock::new(HashMap::new())),
             inbound_messages_inflight: Arc::new(RwLock::new(HashSet::new())),
@@ -215,6 +217,7 @@ impl SipEngine {
             event_rx: Arc::new(tokio::sync::Mutex::new(event_rx)),
             pending_events: Arc::new(RwLock::new(VecDeque::new())),
             registered_accounts: Arc::new(RwLock::new(HashMap::new())),
+            lost_tls_binding: Arc::default(),
             pending_messages: Arc::new(RwLock::new(HashMap::new())),
             inbound_message_responses: Arc::new(RwLock::new(HashMap::new())),
             inbound_messages_inflight: Arc::new(RwLock::new(HashSet::new())),
@@ -312,9 +315,11 @@ impl SipEngine {
             .claim(now, bytes)
     }
 
-    #[allow(dead_code)]
     pub fn stop(&self) {
         self.running.store(false, Ordering::SeqCst);
+        if let Some(socket) = &self.socket {
+            socket.shutdown();
+        }
         let mut calls = std::mem::take(&mut *self.calls.write());
         for call in calls.values_mut() {
             if let Some(rtp) = call.rtp_session.take() {

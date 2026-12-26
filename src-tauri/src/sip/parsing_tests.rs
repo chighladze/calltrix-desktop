@@ -238,14 +238,15 @@ fn unsupported_incoming_audio_uses_a_bodyless_488_response() {
     let response = build_invite_not_acceptable_response(
         "Via: SIP/2.0/UDP 198.51.100.7:5060;branch=z9hG4bK-test\r\n",
         "\"Caller\" <sip:100@198.51.100.7>;tag=remote",
-        "200",
-        "pbx.example",
+        "\"Reception\" <sip:alias@pbx.example>",
         "local",
         "call-id",
         42,
     );
 
     assert!(response.starts_with("SIP/2.0 488 Not Acceptable Here\r\n"));
+    assert!(response.contains("To: \"Reception\" <sip:alias@pbx.example>;tag=local\r\n"));
+    assert!(response.contains("From: \"Caller\" <sip:100@198.51.100.7>;tag=remote\r\n"));
     assert!(response.contains("CSeq: 42 INVITE\r\n"));
     assert!(response.contains("Content-Length: 0\r\n\r\n"));
     assert!(!response.contains("Content-Type: application/sdp"));
@@ -375,6 +376,7 @@ fn extract_auth_param_handles_quoted_and_unquoted() {
 #[test]
 fn build_sdp_ex_emits_offered_codecs_and_direction() {
     let sdp = build_sdp_ex(
+        &Default::default(),
         "192.0.2.1",
         40000,
         &[CodecType::PCMU, CodecType::PCMA],
@@ -396,6 +398,7 @@ fn build_sdp_ex_emits_offered_codecs_and_direction() {
 #[test]
 fn build_sdp_ex_omits_telephone_event_when_disabled() {
     let sdp = build_sdp_ex(
+        &Default::default(),
         "10.0.0.1",
         5000,
         &[CodecType::PCMU],
@@ -428,6 +431,7 @@ fn windows_alpha_never_advertises_unimplemented_rtp_dtmf() {
 #[test]
 fn sdp_session_version_increments_while_id_is_stable() {
     let initial = build_sdp_ex(
+        &Default::default(),
         "192.0.2.1",
         40000,
         &[CodecType::PCMU],
@@ -438,6 +442,7 @@ fn sdp_session_version_increments_while_id_is_stable() {
         None,
     );
     let on_hold = build_sdp_ex(
+        &Default::default(),
         "192.0.2.1",
         40000,
         &[CodecType::PCMU],

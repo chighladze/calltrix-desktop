@@ -6,6 +6,7 @@ use crate::rtp::codec::CodecType;
 
 /// Build SDP with explicit session-id and session-version (RFC 3264 compliant)
 pub(super) fn build_sdp_ex(
+    security: &super::sdes::AudioSecurity,
     ip: &str,
     rtp_port: u16,
     codecs: &[CodecType],
@@ -14,7 +15,7 @@ pub(super) fn build_sdp_ex(
     session_ver: u32,
     include_telephone_event: bool,
     rejected_video_mline: Option<&str>,
-) -> String {
+) -> zeroize::Zeroizing<String> {
     let mut pts: Vec<String> = Vec::new();
     let mut rtpmap = String::new();
     for codec in codecs {
@@ -28,15 +29,22 @@ pub(super) fn build_sdp_ex(
     }
 
     let pt_list = pts.join(" ");
+    let profile = if security.required() {
+        "RTP/SAVP"
+    } else {
+        "RTP/AVP"
+    };
+    let attribute = security.crypto_line();
+    let crypto = attribute.as_str();
     let mut sdp = format!(
-        "v=0\r\no=calltrix {session_id} {session_ver} IN IP4 {ip}\r\ns=Calltrix\r\nc=IN IP4 {ip}\r\nt=0 0\r\nm=audio {rtp_port} RTP/AVP {pt_list}\r\n{rtpmap}a=ptime:20\r\na={direction}\r\n"
+        "v=0\r\no=calltrix {session_id} {session_ver} IN IP4 {ip}\r\ns=Calltrix\r\nc=IN IP4 {ip}\r\nt=0 0\r\nm=audio {rtp_port} {profile} {pt_list}\r\n{crypto}{rtpmap}a=ptime:20\r\na={direction}\r\n"
     );
 
     if let Some(video_mline) = rejected_video_mline {
         sdp.push_str(video_mline);
     }
 
-    sdp
+    zeroize::Zeroizing::new(sdp)
 }
 
 pub(super) fn sdp_has_active_video_media(sdp: &str) -> bool {

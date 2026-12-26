@@ -44,14 +44,16 @@ impl SipEngine {
         info!("[SIP] Receive loop started");
 
         let mut next_report_sample = Instant::now();
+        let mut idle_flows = std::collections::HashMap::new();
         while self.running.load(Ordering::Relaxed) {
             let now = Instant::now();
             if now >= next_report_sample {
                 self.sample_call_media(now);
+                self.reap_tls_connections(&mut idle_flows, now);
                 next_report_sample = now + Duration::from_secs(1);
             }
             let recv_result =
-                tokio::time::timeout(Duration::from_millis(100), socket.recv_from(&mut buf)).await;
+                tokio::time::timeout(Duration::from_millis(100), socket.receive(&mut buf)).await;
 
             // Check deadlines before accepting late responses after sleep.
             let now = Instant::now();
@@ -62,7 +64,8 @@ impl SipEngine {
             self.expire_message_transactions();
 
             match recv_result {
-                Ok(Ok((len, src))) => {
+                Ok(Ok(super::wire::WireEvent::Closed(token))) => self.tls_connection_closed(token),
+                Ok(Ok(super::wire::WireEvent::Packet(len, src))) => {
                     // Even a continuous stream of keep-alives or discarded
                     // packets must leave the transaction timers running.
                     if len > MAX_SIP_DATAGRAM_BYTES {
@@ -72,6 +75,7 @@ impl SipEngine {
                             debug!("[SIP] Received SIP datagram ({} bytes)", len);
                             self.handle_sip_message(msg, src);
                         }
+                        zeroize::Zeroize::zeroize(&mut buf[..len]);
                     }
                 }
                 Ok(Err(e)) => {
@@ -232,6 +236,7 @@ mod tests {
             registration_started_at: None,
             re_register_generation: 1,
             requested_register_expiry_secs: 300,
+            tls_binding_until: None,
             last_completed_cseq: Some(1),
             last_provisional_cseq: None,
             transaction_notify: std::sync::Arc::new(tokio::sync::Notify::new()),

@@ -1,5 +1,6 @@
 import { create } from "zustand";
-import type { ActiveCall, CallActionSource, CallState } from "../types";
+import type { ActiveCall, CallActionSource, CallMediaSecurity, CallState, CallStateEvent } from "../types";
+import { SECURE_AUDIO_NEGOTIATION_FAILED } from "../utils/callErrorPresentation";
 import {
   reconcileActiveCallSnapshot,
   type ActiveCallReconciliationResult,
@@ -8,6 +9,7 @@ import {
 import { limitDialTarget } from "../utils/dialTarget";
 
 type CancellationSource = Extract<CallActionSource, "mainWindow" | "application">;
+type OutgoingCallEvidence = Partial<ActiveCall> & Pick<CallStateEvent, "mediaError">;
 
 export interface OutgoingCallAttempt {
   requestId: string;
@@ -22,7 +24,7 @@ export interface OutgoingCallAttempt {
   cancellationSource?: CancellationSource;
   eventOverflow?: boolean;
   resolvedCallId?: number;
-  events: Record<number, Partial<ActiveCall> & { state: CallState }>;
+  events: Record<number, OutgoingCallEvidence & { state: CallState }>;
 }
 
 const SETUP_STATE_RANK: Partial<Record<CallState, number>> = {
@@ -64,7 +66,7 @@ interface CallStore {
   setCallControlUnconfirmed: (key: string, target: boolean | null) => void;
 
   beginOutgoingCall: (attempt: OutgoingCallAttempt) => boolean;
-  recordOutgoingCallEvent: (callId: number, state: CallState, video?: Partial<ActiveCall>) => void;
+  recordOutgoingCallEvent: (callId: number, state: CallState, media?: OutgoingCallEvidence) => void;
   bindOutgoingCall: (requestId: string, callId: number) => ActiveCall | null;
   setOutgoingPhase: (requestId: string, phase: OutgoingCallAttempt["phase"], source: CancellationSource) => void;
   setOutgoingResolvedId: (requestId: string, callId: number) => void;
@@ -83,7 +85,7 @@ interface CallStore {
   setDtmfInput: (input: string) => void;
   addActiveCall: (call: ActiveCall) => void;
   removeActiveCall: (callId: number) => void;
-  updateCallState: (callId: number, state: CallState) => void;
+  updateCallState: (callId: number, state: CallState, mediaSecurity?: CallMediaSecurity) => void;
   markRemoteMediaStarted: (callId: number) => void;
   syncActiveCalls: (
     calls: ActiveCall[],
@@ -176,7 +178,7 @@ export const useCallStore = create<CallStore>((set, get) => ({
     return true;
   },
 
-  recordOutgoingCallEvent: (callId, state, video = {}) =>
+  recordOutgoingCallEvent: (callId, state, media = {}) =>
     set((current) => {
       const attempt = current.outgoingAttempt;
       if (!attempt || (attempt.resolvedCallId !== undefined && attempt.resolvedCallId !== callId))
@@ -184,7 +186,8 @@ export const useCallStore = create<CallStore>((set, get) => ({
       const previous = attempt.events[callId];
       // Retain terminal evidence until the exact matching command resolves,
       // including after the normal ended-call view has been removed.
-      if (previous?.state === "disconnected") return current;
+      if (previous?.state === "disconnected" &&
+        (state !== "disconnected" || !media.mediaError || previous.mediaError)) return current;
       if (!previous && Object.keys(attempt.events).length >= 64) {
         return {
           outgoingAttempt: { ...attempt, eventOverflow: true },
@@ -199,7 +202,7 @@ export const useCallStore = create<CallStore>((set, get) => ({
             ...attempt.events,
             [callId]: {
               ...previous,
-              ...video,
+              ...media,
               state: latestSetupState(previous?.state, state),
               connectedAt:
                 previous?.connectedAt ?? (state === "connected" ? new Date().toISOString() : null),
@@ -223,7 +226,9 @@ export const useCallStore = create<CallStore>((set, get) => ({
         activeCalls: current.activeCalls.filter((call) => call.callId !== callId),
         callActionError:
           attempt.phase === "starting"
-            ? "The call ended before setup completed."
+            ? event?.mediaError === "secureAudioNegotiationFailed"
+              ? SECURE_AUDIO_NEGOTIATION_FAILED
+              : "The call ended before setup completed."
             : current.callActionError,
         ...bumpCallRevision(current),
       });
@@ -233,6 +238,10 @@ export const useCallStore = create<CallStore>((set, get) => ({
     const call: ActiveCall = existing
       ? {
           ...existing,
+          ...(!existing.mediaSecurity && event?.mediaSecurity && {
+            mediaSecurity: event.mediaSecurity,
+            isEncrypted: event.mediaSecurity === "tlsSrtp",
+          }),
           state: observedState ?? existing.state,
           connectedAt: existing.connectedAt ?? event?.connectedAt ?? null,
           isOnHold: (observedState ?? existing.state) === "onHold",
@@ -389,7 +398,7 @@ export const useCallStore = create<CallStore>((set, get) => ({
       ...bumpCallRevision(state),
     })),
 
-  updateCallState: (callId, newState) =>
+  updateCallState: (callId, newState, mediaSecurity) =>
     set((state) => {
       const existing = state.activeCalls.find((call) => call.callId === callId);
       const nextState = latestSetupState(existing?.state, newState);
@@ -420,6 +429,7 @@ export const useCallStore = create<CallStore>((set, get) => ({
             ? {
                 ...call,
                 state: nextState,
+                ...(mediaSecurity && { mediaSecurity, isEncrypted: mediaSecurity === "tlsSrtp" }),
                 connectedAt: connectedAt ?? null,
                 isOnHold: nextState === "onHold",
               }

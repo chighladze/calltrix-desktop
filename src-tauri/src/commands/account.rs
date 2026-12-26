@@ -38,7 +38,7 @@ pub(crate) async fn update_account(
             .map_err(|_| "Unable to verify account history".to_string())?
     {
         return Err(
-            "This account has messages. Add a new account for a different server or SIP identity."
+            "This account has messages. Add a new account to change the server, port, SIP transport or identity."
                 .to_string(),
         );
     }

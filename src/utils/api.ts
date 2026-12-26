@@ -15,6 +15,7 @@ import type {
     CallPopupLifecycleStatus,
     PhysicalWindowPosition,
     CallRecord,
+    CallStateEvent,
     CompletedCallReport,
     Contact,
     ContactPayload,
@@ -128,13 +129,7 @@ export const callApi = {
     invoke<void>("stop_recording", { callId }),
 
   pollEvents: () =>
-    invoke<Array<{
-      callId: number;
-      state: string;
-      localVideoEnabled?: boolean;
-      remoteOfferedVideo?: boolean;
-      videoNegotiated?: boolean;
-    }>>("poll_call_events"),
+    invoke<CallStateEvent[]>("poll_call_events"),
 
   toggleVideo: (callId: number, enable: boolean) =>
     invoke<void>("toggle_video_call", { callId, enable }),

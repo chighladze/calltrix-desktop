@@ -257,11 +257,12 @@ fn shutdown_main_window_state(app: &tauri::AppHandle, state: &AppState) {
     for account in &accounts {
         if account.enabled {
             info!("[APP] Unregistering account on exit");
-            let _ = state.sip.unregister_account(&account.id);
+            state.sip.unregister_account(&account.id);
         }
     }
 
     std::thread::sleep(Duration::from_millis(REGISTRATION_SHUTDOWN_GRACE_MS));
+    state.sip.stop();
     state.history_writer.shutdown();
     state.history_writer.wait_for_shutdown_staging();
     state.my_day.shutdown(&state.db);
@@ -570,6 +571,8 @@ pub fn run() {
                 while let Some(event) = rx.recv().await {
                     match event {
                         SipEvent::CallState {
+                            media_error,
+                            media_security,
                             call_id,
                             ref state,
                             local_video_enabled,
@@ -578,6 +581,8 @@ pub fn run() {
                             completed_history,
                         } => {
                             let payload = CallStateEvent {
+                                media_error,
+                                media_security,
                                 call_id,
                                 state: state.clone(),
                                 local_video_enabled,

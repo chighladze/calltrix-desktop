@@ -6,6 +6,7 @@ mod device_selection;
 pub(crate) mod diagnostics;
 pub mod jitter;
 pub mod session;
+mod srtp;
 pub(crate) mod startup;
 pub mod video_session;
 

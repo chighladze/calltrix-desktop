@@ -23,6 +23,7 @@ use super::codec::{self, CodecType};
 use super::device_open;
 use super::device_selection::{DeviceSelection, DeviceWatch};
 use super::jitter::{JitterBuffer, JitterConfig, JitterStats};
+use super::srtp::{MediaSecurity, TAG_LEN};
 use super::startup::RtpStartup;
 use crate::models::AnswerAudioPreferences;
 use crate::recording::CallRecording;
@@ -104,6 +105,8 @@ impl Drop for RecoveryPlayoutRuntime {
 pub struct RtpSessionConfig {
     pub local_ip: String,
     pub remote_addr: Option<SocketAddr>,
+    /// Fixed for this session. When true, both workers require negotiated keys.
+    pub require_srtp: bool,
     /// Some for incoming calls, including auto-answer. Both directions
     /// remain disabled until SIP applies negotiated media permissions.
     pub answer_audio: Option<AnswerAudioPreferences>,
@@ -197,6 +200,7 @@ pub struct RtpSession {
     remote_addr: Arc<RwLock<Option<SocketAddr>>>,
     codec: Arc<RwLock<CodecType>>,
     control: device_open::Control,
+    security: Arc<MediaSecurity>,
     #[cfg(windows)]
     timer_active: AtomicBool,
     muted: Arc<AtomicBool>,
@@ -285,6 +289,7 @@ impl RtpSession {
         );
 
         let running = Arc::clone(&attempt.running);
+        let security = Arc::new(MediaSecurity::new(config.require_srtp));
         let held = Arc::new(AtomicBool::new(false));
         let startup = Arc::new(RtpStartup::default());
         let InitialAudioState {
@@ -726,6 +731,7 @@ impl RtpSession {
 
         // ── 4. RTP send thread (dedicated OS thread) ────────
         let send_thread = {
+            let security = Arc::clone(&security);
             let mic_cons = mic_consumer;
             let socket2 = Arc::clone(&socket);
             let remote2 = Arc::clone(&remote_addr);
@@ -772,6 +778,7 @@ impl RtpSession {
                             held2,
                             muted2,
                             tx_media_enabled2,
+                            security,
                             diagnostics,
                         );
                     }));
@@ -797,6 +804,7 @@ impl RtpSession {
 
         // ── 5. RTP receive thread (dedicated OS thread) ─────
         let recv_thread = {
+            let security = Arc::clone(&security);
             let jb = Arc::clone(&jitter_buffer);
             let socket2 = Arc::clone(&socket_recv);
             let running2 = Arc::clone(&running);
@@ -836,6 +844,7 @@ impl RtpSession {
                             remote_source_changes2,
                             held2,
                             rx_media_enabled2,
+                            security,
                             on_remote_media_started,
                             receive_startup,
                         );
@@ -930,6 +939,7 @@ impl RtpSession {
             remote_addr,
             codec,
             control: attempt.control(),
+            security,
             #[cfg(windows)]
             timer_active: AtomicBool::new(false),
             muted,
@@ -986,6 +996,13 @@ impl RtpSession {
         self.local_port
     }
 
+    pub(crate) fn set_srtp(&self, local: &[u8; 30], remote: &[u8; 30]) -> Result<(), String> {
+        if !self.control.is_running() {
+            return Err("Audio session has stopped".into());
+        }
+        self.security.install(local, remote)
+    }
+
     pub fn update_audio_devices(&self, input: Option<&str>, output: Option<&str>) {
         self.input_selection.request(input);
         self.output_selection.request(output);
@@ -1036,7 +1053,10 @@ impl RtpSession {
     /// report boundary. Both directions were closed before workers started.
     /// Resetting after opening would discard the first newly admitted audio.
     pub(crate) fn activate_incoming_media(&self, tx_enabled: bool, rx_enabled: bool) {
-        if self.config.answer_audio.is_none() || !self.control.is_running() {
+        if self.config.answer_audio.is_none()
+            || !self.control.is_running()
+            || !self.security.ready()
+        {
             return;
         }
         update_media_permission_atomics(
@@ -1051,6 +1071,8 @@ impl RtpSession {
     /// an independent policy and is intersected with these permissions by the
     /// capture, sender, receiver, and playout paths.
     pub fn set_media_permissions(&self, tx_enabled: bool, rx_enabled: bool) {
+        let ready = self.control.is_running() && self.security.ready();
+        let (tx_enabled, rx_enabled) = (tx_enabled && ready, rx_enabled && ready);
         let transition = update_media_permission_atomics(
             self.tx_media_enabled.as_ref(),
             self.rx_media_enabled.as_ref(),
@@ -1917,9 +1939,9 @@ fn advance_rtp_clock_after_tick(
     sequence: &mut u16,
     timestamp: &mut u32,
     samples_per_frame: u32,
-    packet_sent: bool,
+    sequence_consumed: bool,
 ) {
-    if packet_sent {
+    if sequence_consumed {
         *sequence = sequence.wrapping_add(1);
     }
     *timestamp = timestamp.wrapping_add(samples_per_frame);
@@ -1953,16 +1975,22 @@ fn rtp_send_thread(
     held: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
     tx_media_enabled: Arc<AtomicBool>,
+    security: Arc<MediaSecurity>,
     diagnostics: SendThreadDiagnostics,
 ) {
     let frame_duration = RTP_FRAME_DURATION;
 
+    // Start SRTP in the lower half so loss of initial packets cannot put
+    // the receiver across a rollover before its first authenticated frame.
     let mut sequence: u16 = rand::random();
+    if security.required() {
+        sequence >>= 1;
+    }
     let mut timestamp: u32 = rand::random();
     let ssrc: u32 = rand::random();
 
     let mut frame_buf = [0i16; G711_FRAME_SAMPLES];
-    let mut rtp_packet = [0u8; 12 + G711_FRAME_SAMPLES];
+    let mut rtp_packet = [0u8; 12 + G711_FRAME_SAMPLES + TAG_LEN];
     let mut mic_assembler = MicFrameAssembler::default();
     let mut uplink_levels = UplinkLevelWindow::new();
     let mut observed_capture_epoch = diagnostics.capture_reset_epoch.load(Ordering::Acquire);
@@ -2000,8 +2028,8 @@ fn rtp_send_thread(
         // Check muted and held states
         let is_held = held.load(Ordering::Relaxed);
         let is_muted = muted.load(Ordering::Relaxed);
-        let tx_allowed_at_assembly =
-            media_transmission_allowed(tx_media_enabled.load(Ordering::Acquire), is_held);
+        let tx_allowed_at_assembly = security.ready()
+            && media_transmission_allowed(tx_media_enabled.load(Ordering::Acquire), is_held);
         let assembly_epoch = diagnostics.capture_reset_epoch.load(Ordering::Acquire);
         let worker_epoch = diagnostics.capture_worker_epoch.load(Ordering::Acquire);
         let capture_reset_pending =
@@ -2104,27 +2132,51 @@ fn rtp_send_thread(
         rtp_packet[9] = (ssrc >> 16) as u8;
         rtp_packet[10] = (ssrc >> 8) as u8;
         rtp_packet[11] = ssrc as u8;
-        let encoded_len = codec::encode_into(current_codec, &frame_buf, &mut rtp_packet[12..]);
-        let packet_len = 12 + encoded_len;
-        let should_send_rtp = should_send_rtp_tick(
-            tx_allowed_at_assembly,
-            tx_media_enabled.load(Ordering::Acquire),
-            held.load(Ordering::Acquire),
-            assembly_epoch,
-            diagnostics.capture_reset_epoch.load(Ordering::Acquire),
+        let encoded_len = codec::encode_into(
+            current_codec,
+            &frame_buf,
+            &mut rtp_packet[12..12 + G711_FRAME_SAMPLES],
         );
-        let mut packet_sent = false;
+        let packet_len = 12 + encoded_len;
+        let can_send = || {
+            should_send_rtp_tick(
+                tx_allowed_at_assembly,
+                tx_media_enabled.load(Ordering::Acquire),
+                held.load(Ordering::Acquire),
+                assembly_epoch,
+                diagnostics.capture_reset_epoch.load(Ordering::Acquire),
+            )
+        };
+        let mut sequence_consumed = false;
 
         // Send - socket already has write timeout set, no need to change modes
-        if should_send_rtp {
+        if can_send() {
             if let Some(addr) = *remote_addr.read() {
+                let Some(packet_len) = security.protect(&mut rtp_packet, packet_len) else {
+                    diagnostics.tx_errors.fetch_add(1, Ordering::Relaxed);
+                    break;
+                };
+                // A protected packet consumes its SRTP index even on a
+                // short write, timeout or other UDP send failure.
+                sequence_consumed = security.required();
                 // Shutdown can race the sender's sleep or frame assembly.
                 if !running.load(Ordering::Acquire) {
                     break;
                 }
+                // Hold, mute or a new media direction can also race packet
+                // protection. Drop stale audio without reusing its index.
+                if !can_send() {
+                    advance_rtp_clock_after_tick(
+                        &mut sequence,
+                        &mut timestamp,
+                        samples_per_frame as u32,
+                        sequence_consumed,
+                    );
+                    continue;
+                }
                 match socket.send_to(&rtp_packet[..packet_len], addr) {
                     Ok(written) if written == packet_len => {
-                        packet_sent = true;
+                        sequence_consumed = true;
                         diagnostics.startup.record_tx();
                         // Publish the packet only after its startup observation.
                         diagnostics.tx_packets.fetch_add(1, Ordering::Release);
@@ -2193,7 +2245,7 @@ fn rtp_send_thread(
             &mut sequence,
             &mut timestamp,
             samples_per_frame as u32,
-            packet_sent,
+            sequence_consumed,
         );
         if tx_allowed_at_assembly {
             send_ticks = send_ticks.saturating_add(1);
@@ -2217,6 +2269,7 @@ fn rtp_recv_thread(
     remote_source_changes: Arc<AtomicU32>,
     held: Arc<AtomicBool>,
     rx_media_enabled: Arc<AtomicBool>,
+    security: Arc<MediaSecurity>,
     on_remote_media_started: Option<Arc<dyn Fn() + Send + Sync>>,
     startup: Arc<RtpStartup>,
 ) {
@@ -2236,9 +2289,15 @@ fn rtp_recv_thread(
                 }
                 // Traffic arriving before acceptance or while RX is disabled
                 // cannot affect payload diagnostics or source probation.
-                if held.load(Ordering::Acquire) || !rx_media_enabled.load(Ordering::Acquire) {
+                let rx_disabled =
+                    held.load(Ordering::Acquire) || !rx_media_enabled.load(Ordering::Acquire);
+                if rx_disabled {
                     source_probation.clear();
-                    continue;
+                    // Keep tracking authenticated packet indices across long
+                    // holds, without admitting that audio on resume.
+                    if !security.required() {
+                        continue;
+                    }
                 }
                 // RFC3550 interarrival jitter compares packet timestamps with
                 // a monotonic receive clock expressed in the same 8 kHz RTP
@@ -2250,6 +2309,12 @@ fn rtp_recv_thread(
                 // be replaced by signaling, not by a sequence of datagrams.
                 let current_remote = *remote_addr.read();
                 if !is_allowed_rtp_source(current_remote, src) {
+                    continue;
+                }
+                let Some(len) = security.unprotect(&mut buf[..len]) else {
+                    continue;
+                };
+                if rx_disabled {
                     continue;
                 }
                 let Some(packet) = parse_rtp_packet(&buf[..len]) else {
@@ -3692,6 +3757,15 @@ mod tests {
 
     #[test]
     fn startup_udp_sender_waits_for_answer_and_counts_only_sent_packets() {
+        assert_udp_sender(false);
+    }
+
+    #[test]
+    fn secure_udp_sender_waits_for_keys_then_sends_only_srtp() {
+        assert_udp_sender(true);
+    }
+
+    fn assert_udp_sender(secure: bool) {
         let socket = Arc::new(UdpSocket::bind("127.0.0.1:0").unwrap());
         let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
         peer.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
@@ -3710,6 +3784,12 @@ mod tests {
         let running = Arc::new(AtomicBool::new(true));
         let worker_running = Arc::clone(&running);
         let tx = Arc::clone(&state.tx_media_enabled);
+        let security = Arc::new(MediaSecurity::new(secure));
+        let worker_security = Arc::clone(&security);
+        // Even a premature TX permission cannot authorize clear RTP.
+        if secure {
+            tx.store(true, Ordering::Release);
+        }
         let worker = std::thread::spawn(move || {
             rtp_send_thread(
                 consumer,
@@ -3721,12 +3801,13 @@ mod tests {
                 Arc::new(AtomicBool::new(false)),
                 state.muted,
                 tx,
+                worker_security,
                 diagnostics,
             )
         });
 
         // Depth is published during assembly. The second tick proves the first
-        // passed the UDP send decision with TX still closed.
+        // passed the UDP send decision with media still closed.
         let deadline = Instant::now() + Duration::from_secs(2);
         for _ in 0..2 {
             depth.store(u64::MAX, Ordering::Release);
@@ -3739,6 +3820,9 @@ mod tests {
         let before_udp = peer.peek_from(&mut packet);
         let before_report = startup.snapshot(Instant::now());
         startup.mark_connected(Instant::now(), true, true);
+        if secure {
+            security.install(&[1; 30], &[2; 30]).unwrap();
+        }
         update_media_permission_atomics(
             &state.tx_media_enabled,
             &state.rx_media_enabled,
@@ -3756,7 +3840,13 @@ mod tests {
             std::io::ErrorKind::WouldBlock
         );
         assert!(before_report.is_none());
-        let (len, _) = received.unwrap();
+        let (mut len, _) = received.unwrap();
+        if secure {
+            assert_eq!(len, 12 + G711_FRAME_SAMPLES + TAG_LEN);
+            let receiver = MediaSecurity::new(true);
+            receiver.install(&[2; 30], &[1; 30]).unwrap();
+            len = receiver.unprotect(&mut packet[..len]).unwrap();
+        }
         let frame = parse_rtp_packet(&packet[..len]).unwrap();
         assert_eq!(
             frame.payload,
@@ -3812,6 +3902,7 @@ mod tests {
                 Arc::default(),
                 Arc::default(),
                 Arc::new(AtomicBool::new(true)),
+                Arc::new(MediaSecurity::new(false)),
                 None,
                 worker_startup,
             )
@@ -3827,6 +3918,105 @@ mod tests {
         assert!(report.first_tx_ms.is_none());
         assert_eq!(report.rx_packets_first3s, 2);
         assert_eq!(jb.lock().stats().packets_duplicate, 1);
+    }
+
+    #[test]
+    fn secure_udp_receiver_authenticates_before_learning_counting_or_playout() {
+        let socket = Arc::new(UdpSocket::bind("127.0.0.1:0").unwrap());
+        socket
+            .set_read_timeout(Some(Duration::from_millis(5)))
+            .unwrap();
+        let local = socket.local_addr().unwrap();
+        let peer = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let other = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let signaled = peer.local_addr().unwrap();
+        let sender = MediaSecurity::new(true);
+        sender.install(&[1; 30], &[2; 30]).unwrap();
+        let receiver = Arc::new(MediaSecurity::new(true));
+        receiver.install(&[2; 30], &[1; 30]).unwrap();
+
+        let mut packet = [0u8; 12 + G711_FRAME_SAMPLES + TAG_LEN];
+        packet[0] = 0x80;
+        packet[8..12].copy_from_slice(&42u32.to_be_bytes());
+        for sequence in 1u16..=5 {
+            packet[1] = if sequence == 1 { 0 } else { 8 };
+            packet[2..4].copy_from_slice(&sequence.to_be_bytes());
+            packet[4..8].copy_from_slice(&(u32::from(sequence) * 160).to_be_bytes());
+            packet[12..].fill(0);
+            if sequence <= 3 {
+                // Clear wrong codec and two consecutive clear packets from
+                // a different port would otherwise affect diagnostics and NAT.
+                other
+                    .send_to(&packet[..12 + G711_FRAME_SAMPLES], local)
+                    .unwrap();
+                continue;
+            }
+            let len = sender
+                .protect(&mut packet, 12 + G711_FRAME_SAMPLES)
+                .unwrap();
+            if sequence == 4 {
+                packet[len - 1] ^= 1;
+                peer.send_to(&packet[..len], local).unwrap();
+                packet[len - 1] ^= 1;
+                peer.send_to(&packet[..len], local).unwrap();
+            }
+            peer.send_to(&packet[..len], local).unwrap();
+        }
+
+        let running = Arc::new(AtomicBool::new(true));
+        let worker_running = Arc::clone(&running);
+        let jb = Arc::new(parking_lot::Mutex::new(JitterBuffer::new(JitterConfig {
+            min_depth: 3,
+            max_depth: 10,
+            frame_size: G711_FRAME_SAMPLES,
+        })));
+        let worker_jb = Arc::clone(&jb);
+        let remote = Arc::new(RwLock::new(Some(signaled)));
+        let worker_remote = Arc::clone(&remote);
+        let changes = Arc::new(AtomicU32::new(0));
+        let worker_changes = Arc::clone(&changes);
+        let received = Arc::new(AtomicU32::new(0));
+        let worker_received = Arc::clone(&received);
+        let wrong = Arc::new(AtomicU64::new(0));
+        let worker_wrong = Arc::clone(&wrong);
+        let invalid = Arc::new(AtomicU64::new(0));
+        let worker_invalid = Arc::clone(&invalid);
+        let notices = Arc::new(AtomicU32::new(0));
+        let worker_notices = Arc::clone(&notices);
+        let worker = std::thread::spawn(move || {
+            rtp_recv_thread(
+                worker_jb,
+                socket,
+                worker_running,
+                Arc::new(RwLock::new(CodecType::PCMA)),
+                worker_received,
+                worker_wrong,
+                worker_invalid,
+                worker_remote,
+                worker_changes,
+                Arc::default(),
+                Arc::new(AtomicBool::new(true)),
+                receiver,
+                Some(Arc::new(move || {
+                    worker_notices.fetch_add(1, Ordering::Relaxed);
+                })),
+                Arc::default(),
+            )
+        });
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while jb.lock().stats().packets_accepted < 2 && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        running.store(false, Ordering::Release);
+        worker.join().unwrap();
+        assert_eq!(received.load(Ordering::Relaxed), 2);
+        assert_eq!(notices.load(Ordering::Relaxed), 1);
+        assert_eq!(wrong.load(Ordering::Relaxed), 0);
+        assert_eq!(invalid.load(Ordering::Relaxed), 0);
+        assert_eq!(changes.load(Ordering::Relaxed), 0);
+        assert_eq!(*remote.read(), Some(signaled));
+        assert_eq!(jb.lock().stats().packets_accepted, 2);
+        assert_eq!(jb.lock().stats().packets_duplicate, 0);
     }
 
     #[test]
@@ -3869,7 +4059,7 @@ mod tests {
     }
 
     #[test]
-    fn rtp_clock_advances_timestamp_but_sequence_only_after_send() {
+    fn rtp_clock_advances_timestamp_but_sequence_only_when_consumed() {
         let mut sequence = u16::MAX;
         let mut timestamp = u32::MAX - 100;
 

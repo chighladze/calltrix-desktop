@@ -26,7 +26,7 @@ use super::transaction::{build_invite_not_acceptable_response, generate_branch, 
 use super::transfer::apply_pickup_feature_code;
 use super::types::{
     claim_ringing_state, complete_connecting_state, established_call_state, established_state_name,
-    CachedInviteResponse, LocalInviteOperation, LocalInvitePurpose, SipCall,
+    CachedInviteResponse, LocalInviteOperation, LocalInvitePurpose, SipCall, TlsAnswerMedia,
 };
 use super::validation::{normalize_dial_target, validate_account};
 use super::{SipEngine, SipEvent};
@@ -79,6 +79,54 @@ fn complete_answer_transaction_after_send(
 }
 
 impl SipCall {
+    // Initial requests have no To tag. Preserve both received addresses and
+    // their parameters even if the PBX routed a DID to a registered Contact.
+    fn incoming_response_identity(&self) -> (String, String) {
+        let from = self.incoming_from.clone().unwrap_or_else(|| {
+            if self.remote_tag.is_empty() {
+                format!("<{}>", self.remote_uri)
+            } else {
+                format!("<{}>;tag={}", self.remote_uri, self.remote_tag)
+            }
+        });
+        let to = self
+            .incoming_to
+            .clone()
+            .unwrap_or_else(|| format!("<sip:{}@{}>", self.local_user, self.local_domain));
+        (from, to)
+    }
+
+    /// Called under the dialog lock after the ACK has matched and removed
+    /// pending_answer. A duplicate or late ACK must never reopen media.
+    pub(super) fn activate_tls_answer_on_ack(&mut self) {
+        if self.pending_answer.is_some()
+            || !self.remote_addr.is_some_and(super::wire::is_tls)
+            || !matches!(self.state, CallState::Connected | CallState::OnHold)
+        {
+            return;
+        }
+        let Some(media) = self.tls_answer_media.take() else {
+            return;
+        };
+        let Some(rtp) = &self.rtp_session else { return };
+        match media {
+            TlsAnswerMedia::Initial(permissions) => {
+                rtp.activate_incoming_media(permissions.tx_enabled, permissions.rx_enabled);
+            }
+            TlsAnswerMedia::Reinvite(offer) => {
+                // Both directions have been closed since we queued the 2xx.
+                // The negotiated destination must be in place before opening
+                // either path. An answer sent while locally held was inactive.
+                rtp.set_remote_addr(offer.remote_addr);
+                rtp.set_codec(offer.codec);
+                rtp.set_media_permissions(
+                    !self.local_hold && offer.local_media_permissions.tx_enabled,
+                    !self.local_hold && offer.local_media_permissions.rx_enabled,
+                );
+            }
+        }
+    }
+
     fn incoming_answer_completed(&self) -> Result<bool, String> {
         if self.direction != CallDirection::Incoming {
             return Err(format!("Call {} is not incoming", self.call_id));
@@ -103,6 +151,8 @@ fn emit_call_state_for_locked_call(engine: &SipEngine, call: &SipCall, state: &s
     let event = CallStateEvent {
         call_id: call.call_id,
         state: state.to_string(),
+        media_security: call.media_security(),
+        media_error: call.media_error,
         local_video_enabled: Some(call.local_video_enabled),
         remote_offered_video: Some(call.remote_offered_video),
         video_negotiated: Some(call.video_negotiated),
@@ -113,6 +163,8 @@ fn emit_call_state_for_locked_call(engine: &SipEngine, call: &SipCall, state: &s
         SipEvent::CallState {
             call_id: call.call_id,
             state: state.to_string(),
+            media_security: call.media_security(),
+            media_error: call.media_error,
             completed_history: call.completed_history().map(Box::new),
             local_video_enabled: Some(call.local_video_enabled),
             remote_offered_video: Some(call.remote_offered_video),
@@ -163,6 +215,12 @@ impl SipEngine {
             return Err("Single-call mode does not allow another active call".to_string());
         }
         validate_account(account)?;
+        let audio_security =
+            super::sdes::AudioSecurity::outgoing(&account.srtp, super::wire::is_tls(resolved))
+                .ok_or("Cannot establish secure media on this SIP transport")?;
+        if audio_security.required() && enable_video {
+            return Err("SRTP is currently available for audio only".into());
+        }
         let number = normalize_dial_target(number)?;
         let Some(socket) = &self.socket else {
             return Err("SIP socket not available".to_string());
@@ -183,7 +241,9 @@ impl SipEngine {
         let mut local_video_enabled = enable_video;
 
         // RTP session
+        let (ip, port) = self.signaling_contact(resolved);
         let rtp_config = RtpSessionConfig {
+            require_srtp: audio_security.required(),
             answer_audio: None,
             on_remote_media_started: Some({
                 let events = self.event_tx.clone();
@@ -191,7 +251,7 @@ impl SipEngine {
                     let _ = events.try_send(super::SipEvent::RemoteMediaStarted { call_id });
                 })
             }),
-            local_ip: self.contact_ip(),
+            local_ip: ip.clone(),
             remote_addr: None,
             codec: selected_codec,
             call_id,
@@ -225,8 +285,6 @@ impl SipEngine {
 
         let dialed_number = normalize_dial_target(&apply_pickup_feature_code(&number, settings))?;
 
-        let ip = self.contact_ip();
-        let port = self.local_port();
         let remote_uri = format!("sip:{dialed_number}@{domain}");
 
         // RFC 3264: session-id is constant, session-version increments on each SDP change
@@ -273,6 +331,7 @@ impl SipEngine {
         let early_video_session = video_mline.and_then(|(_, session)| session);
 
         let sdp = build_sdp_ex(
+            &audio_security,
             &ip,
             rtp_port,
             &offered_codecs,
@@ -282,11 +341,12 @@ impl SipEngine {
             should_advertise_telephone_event(settings),
             video_mline_sdp.as_deref(),
         );
+        let sdp = sdp.as_str();
 
         info!("[SIP] Preparing INVITE to {}", mask_phone(&dialed_number));
         debug!("[SIP] SDP prepared ({} bytes)", sdp.len());
 
-        let invite = format!(
+        let mut invite = format!(
             "INVITE {remote_uri} SIP/2.0\r\n\
              Via: SIP/2.0/UDP {ip}:{port};branch={branch}{rport}\r\n\
              Max-Forwards: 70\r\n\
@@ -333,6 +393,7 @@ impl SipEngine {
             answer_cancel: None,
             completed_acks: Default::default(),
             pending_answer: None,
+            tls_answer_media: None,
             local_hold: false,
             remote_hold: false,
             remote_media_direction: "sendrecv",
@@ -369,6 +430,8 @@ impl SipEngine {
             incoming_from: None,
             incoming_to: None,
             incoming_sdp: None,
+            audio_security,
+            media_error: None,
             remote_addr: Some(resolved),
             negotiated_remote_rtp_addr: None,
             negotiated_codec: selected_codec,
@@ -388,6 +451,7 @@ impl SipEngine {
             .get(&account.id)
             .is_some_and(|context| context.authorizes_dialog(&sip_call.registration_id, resolved))
         {
+            zeroize::Zeroize::zeroize(&mut invite);
             drop(registrations);
             drop(calls);
             return Err(super::registration::CURRENT_ACCOUNT_NOT_REGISTERED_ERROR.to_string());
@@ -558,14 +622,13 @@ impl SipEngine {
         // cannot send a second final response for the same INVITE.
         let (
             incoming_sdp,
+            require_srtp,
             remote_addr,
             incoming_via,
             call_id_hdr,
             local_tag,
             local_user,
-            local_domain,
-            remote_uri,
-            remote_tag,
+            (from_hdr, to_hdr),
             invite_cseq,
             local_video_enabled,
             socket,
@@ -587,6 +650,9 @@ impl SipEngine {
                 return Err("Single-call mode does not allow another active call".to_string());
             }
             let remote_addr = call.remote_addr.ok_or("No remote address")?;
+            if call.audio_security.required() && !super::wire::is_tls(remote_addr) {
+                return Err("Secure media requires SIP TLS".into());
+            }
             let socket = self.socket.as_ref().ok_or("SIP socket not available")?;
             let media_setup_guard = self.begin_call_media_setup()?;
             let claimed = claim_ringing_state(&mut call.state);
@@ -594,18 +660,18 @@ impl SipEngine {
             let (cancel, cancelled) = tokio::sync::oneshot::channel();
             call.answer_cancel = Some(cancel);
             call.report.record_answer(source);
-            let local_video_enabled = enable_video && call.remote_offered_video;
+            let local_video_enabled =
+                enable_video && call.remote_offered_video && !call.audio_security.required();
             emit_call_state_for_locked_call(self, call, "connecting");
             (
                 call.incoming_sdp.clone().unwrap_or_default(),
+                call.audio_security.required(),
                 remote_addr,
                 call.incoming_via.clone().unwrap_or_default(),
                 call.call_id_header.clone(),
                 call.local_tag.clone(),
                 call.local_user.clone(),
-                call.local_domain.clone(),
-                call.remote_uri.clone(),
-                call.remote_tag.clone(),
+                call.incoming_response_identity(),
                 call.incoming_invite_cseq,
                 local_video_enabled,
                 socket,
@@ -631,16 +697,10 @@ impl SipEngine {
             settings.force_codec,
         );
         let Some(remote_offer) = remote_offer else {
-            let from_hdr = if remote_tag.is_empty() {
-                format!("<{remote_uri}>")
-            } else {
-                format!("<{remote_uri}>;tag={remote_tag}")
-            };
             let response = build_invite_not_acceptable_response(
                 &incoming_via,
                 &from_hdr,
-                &local_user,
-                &local_domain,
+                &to_hdr,
                 &local_tag,
                 &call_id_hdr,
                 invite_cseq,
@@ -678,10 +738,11 @@ impl SipEngine {
         let remote_rtp_addr = remote_offer.remote_addr;
         let codec = remote_offer.codec;
         let media_permissions = remote_offer.local_media_permissions;
-        let ip = self.contact_ip();
+        let (ip, port) = self.signaling_contact(remote_addr);
 
         // Start RTP
         let rtp_config = RtpSessionConfig {
+            require_srtp,
             answer_audio: Some(audio),
             on_remote_media_started: Some({
                 let events = self.event_tx.clone();
@@ -722,15 +783,7 @@ impl SipEngine {
             result = RtpSession::start(rtp_config) => result
                 .map_err(|error| format!("RTP start failed: {error}"))?,
         };
-        claim.armed = false;
         let rtp_port = rtp_session.local_port();
-
-        let port = self.local_port();
-        let from_hdr = if remote_tag.is_empty() {
-            format!("<{remote_uri}>")
-        } else {
-            format!("<{remote_uri}>;tag={remote_tag}")
-        };
 
         // Send and commit under one call lock. A CANCEL/hangup can win before
         // this block, but cannot interleave a different final response. Keep
@@ -749,6 +802,12 @@ impl SipEngine {
                 return Err(format!("Call {call_id} is no longer awaiting answer"));
             }
 
+            if let Err(error) = call.audio_security.install(&rtp_session) {
+                drop(calls);
+                rtp_session.stop();
+                return Err(error);
+            }
+            claim.armed = false;
             call.answer_cancel = None;
             call.report.mark_stage(CallProgressStage::MediaReady);
             let previous_local_video_enabled = call.local_video_enabled;
@@ -777,6 +836,7 @@ impl SipEngine {
                 None
             };
             let sdp = build_sdp_ex(
+                &call.audio_security,
                 &ip,
                 rtp_port,
                 &[codec],
@@ -786,11 +846,12 @@ impl SipEngine {
                 should_advertise_telephone_event(settings),
                 video_mline.as_deref(),
             );
-            let response = format!(
+            let sdp = sdp.as_str();
+            let mut response = format!(
                 "SIP/2.0 200 OK\r\n\
                  {incoming_via}\
                  From: {from_hdr}\r\n\
-                 To: <sip:{local_user}@{local_domain}>;tag={local_tag}\r\n\
+                 To: {to_hdr};tag={local_tag}\r\n\
                  Call-ID: {call_id_hdr}\r\n\
                  CSeq: {invite_cseq} INVITE\r\n\
                  Contact: <sip:{local_user}@{ip}:{port}>\r\n\
@@ -825,14 +886,17 @@ impl SipEngine {
                     call.remote_offered_video = remote_offered_video;
                     call.sdp_session_ver = answer_sdp_session_ver;
                     call.rtp_session = Some(Arc::clone(&rtp_session));
-                    // The complete 200 OK and the report boundary must both
-                    // precede capture, transmission and receiver admission.
-                    call.mark_connected(media_permissions, |rtp| {
-                        rtp.activate_incoming_media(
-                            media_permissions.tx_enabled,
-                            media_permissions.rx_enabled,
-                        );
-                    });
+                    if super::wire::is_tls(remote_addr) {
+                        call.tls_answer_media = Some(TlsAnswerMedia::Initial(media_permissions));
+                        call.mark_connected(media_permissions, |_| {});
+                    } else {
+                        call.mark_connected(media_permissions, |rtp| {
+                            rtp.activate_incoming_media(
+                                media_permissions.tx_enabled,
+                                media_permissions.rx_enabled,
+                            );
+                        });
+                    }
                     call.last_incoming_invite_response = Some(CachedInviteResponse {
                         cseq: invite_cseq,
                         response,
@@ -845,6 +909,7 @@ impl SipEngine {
                     None
                 }
                 Err(error) => {
+                    zeroize::Zeroize::zeroize(&mut response);
                     call.discard_answer_media(rtp_session.quality_snapshot());
                     call.local_video_enabled = previous_local_video_enabled;
                     call.video_negotiated = previous_video_negotiated;
@@ -973,19 +1038,16 @@ impl SipEngine {
                 let dest = call.remote_addr.expect("checked remote address");
                 // Decline incoming call that's still ringing: send 486 Busy Here
                 let via = call.incoming_via.clone().unwrap_or_default();
-                let from_tag = &call.remote_tag;
+                let (from_hdr, to_hdr) = call.incoming_response_identity();
                 let response = format!(
                     "SIP/2.0 486 Busy Here\r\n\
                      {via}\
-                     From: <{remote_uri}>;tag={from_tag}\r\n\
-                     To: <sip:{user}@{domain}>;tag={local_tag}\r\n\
+                     From: {from_hdr}\r\n\
+                     To: {to_hdr};tag={local_tag}\r\n\
                      Call-ID: {call_id_h}\r\n\
                      CSeq: {invite_cseq} INVITE\r\n\
                      User-Agent: Calltrix/0.1.0\r\n\
                      Content-Length: 0\r\n\r\n",
-                    remote_uri = call.remote_uri,
-                    user = call.local_user,
-                    domain = call.local_domain,
                     local_tag = call.local_tag,
                     call_id_h = call.call_id_header,
                     invite_cseq = call.incoming_invite_cseq,
@@ -1070,6 +1132,9 @@ impl SipEngine {
         let dest = call
             .remote_addr
             .ok_or_else(|| "Remote SIP address is not available".to_string())?;
+        if call.audio_security.required() && !super::wire::is_tls(dest) {
+            return Err("Secure media requires SIP TLS".into());
+        }
         if call.rtp_session.is_none() {
             return Err("RTP session is not available".to_string());
         }
@@ -1090,8 +1155,7 @@ impl SipEngine {
         // returns to sendrecv; the remote answer independently controls the
         // negotiated TX/RX permission layer.
         {
-            let ip = self.contact_ip();
-            let port = self.local_port();
+            let (ip, port) = self.signaling_contact(dest);
             let branch = generate_branch();
             call.local_cseq += 1;
             let cseq = call.local_cseq;
@@ -1124,6 +1188,7 @@ impl SipEngine {
                 None
             };
             let sdp = build_sdp_ex(
+                &call.audio_security,
                 &ip,
                 rtp_port,
                 &offer_codecs,
@@ -1133,6 +1198,7 @@ impl SipEngine {
                 advertise_telephone_event,
                 video_mline.as_deref(),
             );
+            let sdp = sdp.as_str();
 
             debug!(
                 "[SIP] Hold/Resume SDP prepared (session_id={}, ver={}, dir={}, bytes={})",
@@ -1160,7 +1226,7 @@ impl SipEngine {
                 format!(";tag={}", call.remote_tag)
             };
 
-            let msg = format!(
+            let mut msg = format!(
                 "INVITE {request_uri} SIP/2.0\r\n\
                  Via: SIP/2.0/UDP {ip}:{port};branch={branch}{rport}\r\n\
                  Max-Forwards: 70\r\n\
@@ -1185,6 +1251,7 @@ impl SipEngine {
             if let Err(error) =
                 ensure_complete_datagram_send(socket.try_send_to(msg.as_bytes(), dest), msg.len())
             {
+                zeroize::Zeroize::zeroize(&mut msg);
                 if super::types::restore_local_invite_if_matches(
                     &mut call.local_invite,
                     &attempt_identity,
@@ -1229,6 +1296,68 @@ mod tests {
         AppSettings, CallActionSource, CallDirection, CallEndReason, CallProgressStage, CallState,
     };
     use crate::sip::dialog::tests::{offline_dialog, request};
+
+    #[tokio::test]
+    async fn tls_answer_activation_requires_the_matching_ack_and_blocks_local_hold() {
+        use crate::rtp::codec::CodecType;
+        use crate::sip::answer::PendingAnswer;
+        use crate::sip::sdp::negotiate_incoming_audio_offer;
+        use crate::sip::types::TlsAnswerMedia;
+
+        let flow = "[fd43:5458::1]:5061".parse().unwrap();
+        let other = "[fd43:5458::2]:5061".parse().unwrap();
+        let offer = negotiate_incoming_audio_offer(
+            "v=0\r\nc=IN IP4 192.0.2.10\r\nm=audio 4000 RTP/AVP 0\r\na=sendonly\r\n",
+            "192.0.2.10",
+            &[CodecType::PCMU],
+            false,
+        )
+        .unwrap();
+        for cseq in [42, 43] {
+            let (engine, _peer) = offline_dialog(CallState::OnHold).await;
+            {
+                let mut calls = engine.calls.write();
+                let call = calls.get_mut(&1).unwrap();
+                call.remote_addr = Some(flow);
+                call.pending_answer =
+                    Some(PendingAnswer::new(std::time::Instant::now(), cseq, flow));
+                call.tls_answer_media = Some(if cseq == 42 {
+                    TlsAnswerMedia::Initial(offer.local_media_permissions)
+                } else {
+                    TlsAnswerMedia::Reinvite(offer)
+                });
+                call.activate_tls_answer_on_ack();
+                assert!(call.tls_answer_media.is_some());
+            }
+            let ack = request("ACK", "", "")
+                .replace("SIP/2.0/UDP", "SIP/2.0/TLS")
+                .replace("42 ACK", &format!("{cseq} ACK"));
+            engine.observe_invite_ack(&ack, other);
+            engine.observe_invite_ack(&ack.replace(&format!("{cseq} ACK"), "9 ACK"), flow);
+            assert!(engine.calls.read()[&1].tls_answer_media.is_some());
+            assert!(engine
+                .start_hold_call(1, true)
+                .unwrap_err()
+                .contains("acknowledge"));
+            engine.observe_invite_ack(&ack, flow);
+            let calls = engine.calls.read();
+            assert!(calls[&1].pending_answer.is_none());
+            assert!(calls[&1].tls_answer_media.is_none());
+        }
+    }
+
+    #[test]
+    fn transport_failure_discards_tls_answer_activation_before_a_late_ack() {
+        let (mut call, _) = crate::sip::hold::tests::pending_call(std::time::Instant::now());
+        let permissions =
+            crate::sip::sdp::local_media_permissions_for_remote_direction("sendrecv").unwrap();
+        call.remote_addr = Some("[fd43:5458::1]:5061".parse().unwrap());
+        call.tls_answer_media = Some(super::TlsAnswerMedia::Initial(permissions));
+        call.disconnect(CallEndReason::TransportFailure, None);
+        assert!(call.tls_answer_media.is_none());
+        call.activate_tls_answer_on_ack();
+        assert_eq!(call.state, CallState::Disconnected);
+    }
 
     #[tokio::test]
     async fn delayed_decline_never_ends_an_answer_or_an_outgoing_call() {

@@ -2,11 +2,12 @@ import { clsx } from "clsx";
 import { CircleAlert, Loader2 } from "lucide-react";
 import { useId } from "react";
 import type { RegistrationStatus } from "../types";
-import { ALPHA_NETWORK_NOTICE } from "../utils/productCapabilities";
+import type { SipConnectionPreset } from "../utils/productCapabilities";
 import { getRegistrationStatusAction, type RegistrationStatusAction } from "../utils/registrationStatusToggle";
 import { HANDOVER_UNCONFIRMED } from "../utils/sipRegistration";
 
 interface RegistrationStatusButtonProps {
+  preset?: SipConnectionPreset;
   status: RegistrationStatus;
   canToggle: boolean;
   pendingAction: RegistrationStatusAction | null;
@@ -148,6 +149,7 @@ function getRegistrationStatusPresentation({
 }
 
 export function RegistrationStatusButton({
+  preset,
   status,
   canToggle,
   pendingAction,
@@ -217,17 +219,17 @@ export function RegistrationStatusButton({
         )}
         <span className="min-w-0 truncate">{presentation.label}</span>
       </button>
-      {canConnect && (
+      {canConnect && preset?.srtp === "disabled" && (
         <span
           aria-hidden="true"
           className="pointer-events-none absolute left-full ml-1 whitespace-nowrap text-[9px] font-medium leading-tight text-warning-300"
         >
-          Unencrypted<br />Test network only
+          {preset.transport === "tls" ? "Plain audio" : "Unencrypted"}<br />Test network only
         </span>
       )}
       <span id={descriptionId} className="sr-only">
         {presentation.description}
-        {canConnect && ` ${ALPHA_NETWORK_NOTICE}`}
+        {canConnect && preset && ` ${preset.notice}`}
       </span>
       <span className="sr-only" aria-live="polite" aria-atomic="true">
         {presentation.announcement}

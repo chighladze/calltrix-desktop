@@ -21,14 +21,19 @@ mod parsing;
 mod recording;
 mod registration;
 mod routing;
+mod sdes;
 mod sdp;
 mod state;
+mod tls_lifecycle;
+#[cfg(test)]
+mod tls_tests;
 mod transaction;
 mod transfer;
 mod transport;
 mod types;
 pub(crate) mod validation;
 mod video;
+mod wire;
 
 pub(crate) use call_control::EndCallRequest;
 pub use engine::SipEngine;

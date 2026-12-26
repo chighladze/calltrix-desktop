@@ -61,9 +61,17 @@ pub(super) struct CredentialTransactionJournal {
 }
 
 pub(super) fn credential_binding(account: &Account) -> String {
+    use crate::models::{SrtpMode, Transport};
+    // Keep the existing binding byte-for-byte for legacy UDP accounts.
+    let profile = match (&account.transport, &account.srtp) {
+        (Transport::Udp, SrtpMode::Disabled) => "v1",
+        (Transport::Tls, SrtpMode::Required) => "v2-tls-srtp",
+        (Transport::Tls, SrtpMode::Disabled) => "v2-tls-rtp",
+        _ => "v2-unsupported",
+    };
     fingerprint(
         format!(
-            "v1\0{}\0{}\0{}\0{}\0{}",
+            "{profile}\0{}\0{}\0{}\0{}\0{}",
             account.server, account.port, account.username, account.domain, account.auth_id
         )
         .as_bytes(),
@@ -340,6 +348,11 @@ fn quarantine_invalid_journal(path: &Path) {
     }
 }
 
+fn permits_legacy_secret(account: &Account) -> bool {
+    account.transport == crate::models::Transport::Udp
+        && account.srtp == crate::models::SrtpMode::Disabled
+}
+
 pub(super) fn load_account_credential(
     account: &Account,
     credential_ref: Option<&str>,
@@ -355,7 +368,12 @@ pub(super) fn load_account_credential(
             }
         }
         Some(_) => Ok(CredentialRead::BindingMismatch),
-        None => load_password_from_keyring_with_retry(&account.id, binding),
+        None => match load_password_from_keyring_with_retry(&account.id, binding)? {
+            CredentialRead::Legacy(_) if !permits_legacy_secret(account) => {
+                Ok(CredentialRead::BindingMismatch)
+            }
+            value => Ok(value),
+        },
     }
 }
 
@@ -399,7 +417,10 @@ pub(super) fn prepare_credentials(
             let password = super::keychain::decode_legacy_password_for_migration(&account.password)
                 .filter(|value| !value.is_empty())
                 .ok_or_else(account_storage_error)?;
-            if matches!(read, CredentialRead::Absent) && reference.is_none() {
+            if matches!(read, CredentialRead::Absent)
+                && reference.is_none()
+                && permits_legacy_secret(account)
+            {
                 let slot = super::keychain::keyring_username(&account.id);
                 save_credential_ref_with_retry(&slot, &account.id, &binding, &password)?;
                 read = load_account_credential(account, reference, &binding)?;
@@ -442,7 +463,7 @@ fn migrate_legacy_credential_refs(
         }
         let account = accounts[index].account.clone();
         let binding = credential_binding(&account);
-        let password = match load_password_from_keyring_with_retry(&account.id, &binding) {
+        let password = match load_account_credential(&account, None, &binding) {
             Ok(CredentialRead::Legacy(password) | CredentialRead::Bound(password)) => password,
             Ok(CredentialRead::Absent) => continue,
             Ok(CredentialRead::BindingMismatch) | Err(_) => {
@@ -599,6 +620,8 @@ impl SettingsManager {
             .ok_or_else(|| crate::error::AppError::NotFound("Account not found".to_string()))?;
 
         let authentication_binding_changed = previous_account.server != payload.server
+            || previous_account.transport != payload.transport
+            || previous_account.srtp != payload.srtp
             || previous_account.port != payload.port
             || previous_account.username != payload.username
             || previous_account.domain != payload.domain

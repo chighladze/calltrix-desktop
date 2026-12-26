@@ -344,7 +344,7 @@ impl SipEngine {
                 _ = tokio::time::sleep_until(deadline) => {
                     return Err("SIP transfer request timed out; the call remains connected".to_string());
                 }
-                _ = tokio::time::sleep_until(next_retransmission) => {
+                _ = tokio::time::sleep_until(next_retransmission), if !super::wire::is_tls(attempt.destination) => {
                     if !self.call_can_continue_transfer(call_id, attempt.cseq) {
                         return Err("SIP transfer was canceled because the call ended".to_string());
                     }
@@ -887,7 +887,7 @@ impl SipEngine {
         if !self.is_trusted_signaling_peer(src) {
             return;
         }
-        let parsed = match parse_refer_notify(msg) {
+        let parsed = match parse_refer_notify_on(msg, super::wire::is_tls(src)) {
             Ok(parsed) => parsed,
             Err(ReferNotifyParseError::BadEvent) => {
                 self.reject_incoming_notify(msg, src);
@@ -1076,7 +1076,7 @@ fn next_refer_retransmit_interval(current: Duration, provisional_received: bool)
 }
 
 async fn run_bounded_udp_non_invite<F>(
-    socket: &tokio::net::UdpSocket,
+    socket: &super::wire::SipSocket,
     request: &[u8],
     destination: SocketAddr,
     responses: &mut mpsc::Receiver<DialogResponse>,
@@ -1101,7 +1101,7 @@ where
             _ = tokio::time::sleep_until(deadline) => {
                 return Err(UdpTransactionError::Timeout);
             }
-            _ = tokio::time::sleep_until(next_retransmission) => {
+            _ = tokio::time::sleep_until(next_retransmission), if !super::wire::is_tls(destination) => {
                 if !is_active() {
                     return Err(UdpTransactionError::Cancelled);
                 }
@@ -1131,7 +1131,7 @@ where
 }
 
 async fn send_complete_datagram(
-    socket: &tokio::net::UdpSocket,
+    socket: &super::wire::SipSocket,
     bytes: &[u8],
     destination: SocketAddr,
 ) -> std::io::Result<()> {
@@ -1276,15 +1276,22 @@ fn verified_dialog_destination(
             "Blind transfer requires an explicit IPv4 dialog next hop in the Windows alpha"
                 .to_string()
         })?;
-        SocketAddr::new(ip.into(), 5060)
+        SocketAddr::new(
+            ip.into(),
+            if super::wire::is_tls(established_peer) {
+                5061
+            } else {
+                5060
+            },
+        )
     };
-    if candidate != established_peer {
+    if candidate != super::wire::physical_peer(established_peer) {
         return Err(
             "Blind transfer dialog next hop differs from the established signaling peer"
                 .to_string(),
         );
     }
-    Ok(candidate)
+    Ok(established_peer)
 }
 
 pub(super) fn validate_sip_uri(uri: &str) -> Result<(), String> {
@@ -1395,7 +1402,15 @@ fn enqueue_refer_notify(
     }
 }
 
+#[cfg(test)]
 fn parse_refer_notify(msg: &str) -> Result<ParsedReferNotify<'_>, ReferNotifyParseError> {
+    parse_refer_notify_on(msg, false)
+}
+
+fn parse_refer_notify_on(
+    msg: &str,
+    tls: bool,
+) -> Result<ParsedReferNotify<'_>, ReferNotifyParseError> {
     let (headers, body) = msg
         .split_once("\r\n\r\n")
         .ok_or(ReferNotifyParseError::Malformed)?;
@@ -1427,7 +1442,7 @@ fn parse_refer_notify(msg: &str) -> Result<ParsedReferNotify<'_>, ReferNotifyPar
     }
     let top_via = extract_single_header(msg, "Via").ok_or(ReferNotifyParseError::Malformed)?;
     if top_via.split_whitespace().next().map_or(true, |transport| {
-        !transport.eq_ignore_ascii_case("SIP/2.0/UDP")
+        !transport.eq_ignore_ascii_case(if tls { "SIP/2.0/TLS" } else { "SIP/2.0/UDP" })
     }) || extract_param(top_via, "branch").map_or(true, |branch| {
         !branch.starts_with("z9hG4bK") || branch.len() > 128
     }) {
@@ -1831,7 +1846,9 @@ mod tests {
 
     #[tokio::test]
     async fn dropped_first_bye_is_retransmitted_until_matched_final_response() {
-        let client = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let client = super::super::wire::SipSocket::from(
+            tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap(),
+        );
         let peer = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let peer_addr = peer.local_addr().unwrap();
         let (response_tx, mut responses) = mpsc::channel(2);

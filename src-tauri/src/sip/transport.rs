@@ -18,6 +18,47 @@ pub(super) fn get_local_ip() -> String {
 }
 
 impl SipEngine {
+    pub(super) fn signaling_contact(&self, peer: SocketAddr) -> (String, u16) {
+        if let Some(local) = self
+            .socket
+            .as_ref()
+            .and_then(|socket| socket.local_tls_addr(peer))
+        {
+            (local.ip().to_string(), local.port())
+        } else {
+            (self.contact_ip(), self.local_port())
+        }
+    }
+
+    // A TLS connection is made to the configured service, never a UDP SRV
+    // target. Keep the original server name for certificate verification.
+    pub(super) async fn resolve_tls_peer(&self, host: &str, port: u16) -> Option<SocketAddr> {
+        let settings = self.get_current_settings().unwrap_or_default();
+        let lookup = async {
+            if settings.nameserver.trim().is_empty() {
+                return tokio::net::lookup_host((host, port))
+                    .await
+                    .ok()?
+                    .find(SocketAddr::is_ipv4);
+            }
+            use hickory_resolver::config::{NameServerConfig, ResolverConfig};
+            use hickory_resolver::net::runtime::TokioRuntimeProvider;
+            use hickory_resolver::Resolver;
+            let ns = settings.nameserver.trim().parse().ok()?;
+            let config = ResolverConfig::from_parts(None, vec![], vec![NameServerConfig::udp(ns)]);
+            let resolver = Resolver::builder_with_config(config, TokioRuntimeProvider::default())
+                .build()
+                .ok()?;
+            let answer = resolver.lookup_ip(host).await.ok()?;
+            let ip = answer.iter().find(IpAddr::is_ipv4)?;
+            Some(SocketAddr::new(ip, port))
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(6), lookup)
+            .await
+            .ok()
+            .flatten()
+    }
+
     pub(super) fn contact_ip(&self) -> String {
         self.local_ip.clone()
     }

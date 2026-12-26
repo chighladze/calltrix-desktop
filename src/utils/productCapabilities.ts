@@ -1,12 +1,35 @@
 import type { DtmfMethod, SrtpMode, Transport } from "../types";
 
-export const ALPHA_NETWORK_NOTICE =
-  "Use a trusted test network only. Calls and messages are unencrypted.";
+export const CONNECTION_PRESETS = [
+  {
+    id: "secure", label: "TLS + SRTP", detail: "recommended",
+    transport: "tls", srtp: "required", port: "5061",
+    notice: "Requires a trusted server certificate and SDES-SRTP. Calls fail if the server cannot encrypt audio. Protection extends to your provider.",
+  },
+  {
+    id: "tls", label: "TLS only", detail: "plain audio",
+    transport: "tls", srtp: "disabled", port: "5061",
+    notice: "TLS protects signaling and messages to the server. Audio is unencrypted. Use a trusted test network only.",
+  },
+  {
+    id: "udp", label: "UDP + RTP", detail: "compatibility",
+    transport: "udp", srtp: "disabled", port: "5060",
+    notice: "Use a trusted test network only. Calls and messages are unencrypted.",
+  },
+] as const;
+
+export type SipConnectionPreset = typeof CONNECTION_PRESETS[number];
+
+export function connectionPreset(account: Pick<SipAccountCapabilityValues, "transport" | "srtp">) {
+  return CONNECTION_PRESETS.find(
+    (preset) => preset.transport === account.transport && preset.srtp === account.srtp,
+  );
+}
 
 export const WINDOWS_ALPHA_CAPABILITIES = {
   releasePlatform: "windows",
-  sipTransports: ["udp"] as const,
-  srtp: false,
+  sipTransports: ["tls", "udp"] as const,
+  srtp: true,
   ice: false,
   perAccountStun: false,
   outboundProxy: false,
@@ -32,11 +55,8 @@ export function getUnsupportedAccountCapabilityReasons(
   account: SipAccountCapabilityValues,
 ): string[] {
   const reasons: string[] = [];
-  if (account.transport !== "udp") {
-    reasons.push("Only UDP SIP transport is available");
-  }
-  if (account.srtp !== "disabled") {
-    reasons.push("SRTP is not available");
+  if (!connectionPreset(account)) {
+    reasons.push("Choose a supported connection. SRTP requires TLS and cannot be optional.");
   }
   if (account.proxy.trim()) {
     reasons.push("Outbound proxy routing is not available");
@@ -60,10 +80,11 @@ export function isWindowsAlphaDtmfMethodSupported(method: DtmfMethod): boolean {
 export function applyWindowsAlphaAccountDefaults<T extends SipAccountCapabilityValues>(
   account: T,
 ): T {
+  const preset = connectionPreset(account) ?? CONNECTION_PRESETS[0];
   return {
     ...account,
-    transport: "udp",
-    srtp: "disabled",
+    transport: preset.transport,
+    srtp: preset.srtp,
     proxy: "",
     iceEnabled: false,
     stunServer: "",

@@ -30,21 +30,28 @@ function callInState(state: ActiveCall["state"]): ActiveCall {
 }
 
 describe("ActiveCallView dialing controls", () => {
-  it.each(["dialing", "connected", "onHold"] as const)(
-    "shows the alpha's actual media protection while %s even with a stale encryption flag",
+  it.each(["connected", "onHold"] as const)(
+    "uses negotiated media while %s even with a stale encryption flag",
     (state) => {
-      const call = { ...callInState(state), isEncrypted: true };
-      const markup = renderToStaticMarkup(createElement(ActiveCallView, { call }));
-      expect(markup).toContain(">Unencrypted</span>");
-      expect(markup).not.toContain("Encrypted");
+      for (const [mediaSecurity, label] of [
+        ["udpRtp", "Unencrypted"], ["tlsRtp", "Audio unencrypted"],
+        ["tlsSrtp", "TLS + SRTP"], [undefined, "Security unknown"],
+      ] as const) {
+        const call = { ...callInState(state), mediaSecurity, isEncrypted: mediaSecurity !== "tlsSrtp" };
+        const markup = renderToStaticMarkup(createElement(ActiveCallView, { call }));
+        expect(markup).toContain(`>${label}</span>`);
+        if (mediaSecurity !== "tlsSrtp") expect(markup).not.toContain("TLS + SRTP");
+      }
     },
   );
 
-  it("removes the call protection label after disconnect", () => {
+  it.each(["dialing", "ringing", "early", "connecting", "disconnected"] as const)(
+    "makes no protection claim while %s", (state) => {
     const markup = renderToStaticMarkup(
-      createElement(ActiveCallView, { call: callInState("disconnected") }),
+      createElement(ActiveCallView, { call: { ...callInState(state), mediaSecurity: "tlsSrtp" } }),
     );
     expect(markup).not.toContain("Unencrypted");
+    expect(markup).not.toContain("TLS + SRTP");
   });
 
   it("keeps supported dialing controls and a visibly labelled End action", () => {

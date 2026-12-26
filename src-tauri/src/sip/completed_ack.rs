@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 use std::net::SocketAddr;
 use std::time::Instant;
 
-use tokio::net::UdpSocket;
+use super::wire::SipSocket;
 
 use super::answer::ACK_WINDOW;
 use super::call_control::ensure_complete_datagram_send;
@@ -37,7 +37,7 @@ struct CompletedAck {
     expires: Instant,
 }
 
-fn send_packet(socket: &UdpSocket, packet: &str, destination: SocketAddr) {
+fn send_packet(socket: &SipSocket, packet: &str, destination: SocketAddr) {
     if ensure_complete_datagram_send(
         socket.try_send_to(packet.as_bytes(), destination),
         packet.len(),
@@ -71,7 +71,7 @@ impl CompletedAcks {
 
     pub(super) fn send(
         &mut self,
-        socket: &UdpSocket,
+        socket: &SipSocket,
         attempt: &LocalInviteAttemptIdentity,
         status: u16,
         source: SocketAddr,
@@ -115,7 +115,7 @@ impl CompletedAcks {
 }
 
 impl CompletedAck {
-    fn replay(&self, socket: &UdpSocket, status: u16, source: SocketAddr, remote_tag: &str) {
+    fn replay(&self, socket: &SipSocket, status: u16, source: SocketAddr, remote_tag: &str) {
         if self.status == status && self.source == source && self.remote_tag == remote_tag {
             send_packet(socket, &self.packet, self.destination);
         }

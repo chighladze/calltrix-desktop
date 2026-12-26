@@ -47,8 +47,7 @@ pub(super) fn build_stateless_response(msg: &str, status: u16, reason: &str) -> 
 pub(super) fn build_invite_not_acceptable_response(
     via_headers: &str,
     from_header: &str,
-    local_user: &str,
-    local_domain: &str,
+    to_header: &str,
     local_tag: &str,
     call_id: &str,
     invite_cseq: u32,
@@ -57,7 +56,7 @@ pub(super) fn build_invite_not_acceptable_response(
         "SIP/2.0 488 Not Acceptable Here\r\n\
          {via_headers}\
          From: {from_header}\r\n\
-         To: <sip:{local_user}@{local_domain}>;tag={local_tag}\r\n\
+         To: {to_header};tag={local_tag}\r\n\
          Call-ID: {call_id}\r\n\
          CSeq: {invite_cseq} INVITE\r\n\
          User-Agent: Calltrix/0.1.0\r\n\
@@ -188,7 +187,7 @@ impl NonInviteTransaction {
         }
     }
 
-    pub(super) fn send(&self, socket: &tokio::net::UdpSocket) {
+    pub(super) fn send(&self, socket: &super::wire::SipSocket) {
         match socket.try_send_to(self.packet.as_bytes(), self.destination) {
             Ok(sent) if sent == self.packet.len() => {}
             _ => tracing::warn!(
@@ -200,7 +199,7 @@ impl NonInviteTransaction {
 
     pub(super) fn start_after_provisional(
         &mut self,
-        socket: &tokio::net::UdpSocket,
+        socket: &super::wire::SipSocket,
         now: std::time::Instant,
     ) {
         if self.waiting_for_provisional && now < self.deadline {
@@ -212,7 +211,11 @@ impl NonInviteTransaction {
     }
 
     fn due(&mut self, now: std::time::Instant) -> bool {
-        if self.waiting_for_provisional || now < self.next_send || now >= self.deadline {
+        if super::wire::is_tls(self.destination)
+            || self.waiting_for_provisional
+            || now < self.next_send
+            || now >= self.deadline
+        {
             return false;
         }
         self.interval = non_invite_interval(self.interval, self.provisional);
@@ -343,7 +346,7 @@ pub(super) mod termination_tests {
         let mut engine = SipEngine::without_transport_for_test();
         let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         socket.writable().await.unwrap();
-        engine.socket = Some(Arc::new(socket));
+        engine.socket = Some(Arc::new(socket.into()));
         let (mut call, _) = hold::tests::pending_call(Instant::now());
         call.state = if early {
             CallState::Dialing
