@@ -34,10 +34,11 @@ The backend exposes a safe diagnostics snapshot for active calls via a Tauri com
   `rtpInputDriftCompressedFrames`, and `rtpInputQueueDepthSamples`
 - RTP sender metrics: `rtpTxPackets`, `rtpTxWouldBlock`, and `rtpTxErrors`
   (`rtpTxWouldBlock` also includes transient timeout/interrupted sends)
-- Remote media source refresh count (`rtpRemoteSourceChanges`) for NAT or PBX
-  media-path changes. A changed address must first pass bounded consecutive RTP
+- Remote media source refresh count (`rtpRemoteSourceChanges`) for port
+  changes on the negotiated IP. A new port must pass bounded consecutive RTP
   sequence/timestamp probation, and a changed SSRC must also be accepted by the
   jitter stream probation before it can become the outbound RTP destination.
+  Packets from a different IP cannot redirect audio. A new IP requires SDP.
 - Received RTP packets: `recvPackets`
 - Receive-contract rejects: `rtpRxWrongPayloads` for the other static G.711
   payload type and `rtpRxInvalidPayloadSizes` for frames that are not exactly
@@ -93,8 +94,8 @@ of shared test notes.
 ## Audio Level Controls
 - Speaker and microphone volume changes are applied to active RTP sessions.
 - The standalone microphone level/test stream is used only while no call owns
-  application audio. Outgoing setup and accepted incoming ringing release it
-  in the backend before RTP can start, including zero-delay auto-answer. An
+  application audio. Outgoing setup and incoming ringing deactivate it
+  before RTP starts. Native device closure can finish later. An
   exact zero from a silent active RTP stream remains authoritative instead of
   falling back to a second microphone stream.
 - Microphone Boost can be enabled from Audio settings or the in-call Audio Levels panel.
@@ -177,11 +178,8 @@ of shared test notes.
   emergency latency drops, TX would-block, and TX errors should remain zero in
   a clean call after warm-up.
 
-The local stereo WAV records local PCM before G.711 encoding. Its remote
-channel is now written after packet reorder/jitter/PLC, in the same playout
-order heard by the user, including output-device recovery intervals. Use a
-PBX- or remote-side WAV for an authoritative comparison between Calltrix and a
-known-good SIP client.
+Local call recording is unavailable in the Windows alpha. Use synthetic
+audio on a controlled PBX for comparisons with a known-good SIP client.
 Match the input device, level, codec, `ptime`, account, and route in both clients.
 
 ## Current Scope
@@ -204,6 +202,7 @@ with `488 Not Acceptable Here` instead of silently falling back to PCMU.
 - Diagnostics do not include SIP credentials.
 - Diagnostics do not return full subscriber numbers or SIP URI values.
 - Logging must follow the policy in `SECURITY_LOGGING_POLICY.md`.
-- RTP source/SSRC probation reduces accidental or unauthenticated source
-  switching, but it is not cryptographic media authentication. End-to-end RTP
-  confidentiality and authenticity require a separately validated SRTP path.
+- RTP source/SSRC probation reduces accidental source switching. Plain RTP
+  has no cryptographic authentication. The [experimental SRTP path](ARCHITECTURE.md#signaling-and-audio-security)
+  checks packet authentication and replay before source learning. The PBX
+  has access to media keys. Never export SDES key material.

@@ -10,6 +10,12 @@ The [v0.1.0 release notes](docs/releases/v0.1.0.md) describe the unsigned
 Windows x64 alpha candidate. Publication and upgrade approval are pending.
 
 ### Added
+- Experimental SIP over TLS and SDES-SRTP for G.711 audio. New accounts
+  default to **TLS + SRTP** on port 5061. **TLS only** leaves audio
+  unencrypted. **UDP + RTP** keeps the original compatibility mode.
+  Existing accounts retain their settings.
+- Connection details before registration and a runtime security label
+  in the active call view and compact call bar.
 - Windows packaging checks for the NSIS installer and Portable ZIP, with
   SHA-256 checksums and a versioned download manifest.
 - A local Windows x64 Portable build that keeps settings, contacts, history,
@@ -51,6 +57,11 @@ Windows x64 alpha candidate. Publication and upgrade approval are pending.
 - CI boundary checks for raw Tauri IPC, inline SQL, sensitive logging, Linux Tauri dependencies, and release readiness.
 
 ### Changed
+- Outgoing UDP INVITEs retry until a matching response or timeout. Successful
+  answers on both transports and tracked UDP declines retry until acknowledged or timed out.
+  A missing ACK for a successful answer can end the dialog after 32 seconds.
+- Initial audio setup has a ten-second timeout. Device shutdown runs outside
+  the SIP loop. New attempts can return busy while drivers are still closing.
 - Source snapshots require a clean working tree unless `--allow-dirty` is
   explicitly selected.
 - Dialer now shows account readiness and a labeled Call action, groups Redial,
@@ -75,12 +86,12 @@ Windows x64 alpha candidate. Publication and upgrade approval are pending.
   registration transactions. UDP REGISTER client transactions retransmit with
   Timer E backoff capped at T2 and terminate with Timer F cleanup scoped to the
   exact transaction.
-- Manual incoming-call Answer commits established state only after a complete
-  200 OK send and restores retryable state when the send fails.
+- Manual incoming-call Answer commits established state only after the
+  transport accepts the complete 200 OK. TLS queues the response for writing.
 - Outgoing-call prefixing is limited to numeric destinations longer than three
   digits and avoids adding a prefix already present at the start. Transfer and
   SIP MESSAGE targets are unchanged.
-- UDP keep-alive cadence is configured independently per account; `0` disables
+- SIP keep-alive cadence is configured independently per account; `0` disables
   it, while nonzero values are bounded and apply only after registration.
 - Successful edits disconnect an existing registration snapshot and require an
   explicit reconnect. Disabled accounts cannot start registration.
@@ -88,19 +99,36 @@ Windows x64 alpha candidate. Publication and upgrade approval are pending.
   runtime readers, writes `accounts.json` through a synced same-directory
   temporary file and atomic replacement, and rolls back credential changes
   after ordinary write failures.
-- The public Account/IPC contract remains unchanged. The internal on-disk
+- The public account fields remain unchanged. Active calls and call-state
+  events gain an optional `mediaSecurity` field. The internal on-disk
   account DTO gains an optional `credentialRef` for the versioned keychain-slot
   design governed by proposed ADR-0004.
 - Outgoing calls require the selected account to match the exact successfully
   registered configuration, preventing edited settings from being used before
   an explicit reconnect.
-- Development builds use Node.js 24 and declare Rust 1.89 as the minimum.
+- Development builds use Node.js 24 and declare Rust 1.90 as the minimum.
 - Both Windows packages include the MIT license and third-party notices.
 - The incoming, ringback, busy, connect and disconnect sounds use synthesized tones.
 
 ### Security
+- TLS verifies the configured server against platform trust. Required
+  SRTP waits for the final answer and authenticates incoming packets
+  with replay protection. No automatic downgrade is permitted. The PBX
+  can access media keys. Provider interoperability remains unverified.
+- Separate message threads by SIP account and recipient. Sending requires a
+  current registration. Retrying a failed message keeps the original account,
+  recipient, text and delivery ID.
+- Updated the Tauri runtime and JavaScript API to 2.12.5, refreshed the
+  locked Tao and npm semver dependencies, and removed obsolete Windows
+  audit allowances for five unic crates.
+- Outgoing calls recheck the original registration after audio startup.
+  INVITE and transfer challenges cannot use a replacement registration.
+  Initial early media is receive-only and RTP source changes are restricted
+  to ports on the negotiated IP.
+- An unavailable password blocks registration. Credential cleanup checks
+  the committed account state and rejects ambiguous recovery journals.
 - SIP/account/message/transfer inputs are validated before they reach signaling code.
-- Changing a registrar or authentication identity requires re-entering an
+- Changing a registrar, connection security or authentication identity requires re-entering an
   existing password. If OS credential availability cannot be established, the
   change fails closed instead of rebinding an unknown stored secret.
 - Account identifiers are centrally bounded and restricted to control-safe
@@ -116,10 +144,11 @@ Windows x64 alpha candidate. Publication and upgrade approval are pending.
 - After an account reference is atomically committed and its legacy keychain
   slot is cleaned up, a direct downgrade cannot load that password. Downgrade
   requires an approved migration bridge or explicit password re-entry.
-- Legacy raw corrupt-account backups are intentionally purged because they may
-  contain plaintext credentials or SIP identity data. Deletion is irreversible.
-  The migration, downgrade, and destructive deletion policy remains governed by
-  proposed ADR-0004 and requires explicit maintainer approval before release.
+- A legacy account file is rewritten without passwords only after all disk
+  passwords have been verified against the vault. Corrupt originals and old
+  account backups move into [private recovery folders](docs/SECURITY_MODEL.md#account-recovery)
+  and may still contain passwords. Migration, downgrade, retention and vault
+  cleanup need maintainer approval under proposed ADR-0004.
 
 ## Initial development baseline — 2026-02-27
 

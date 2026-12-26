@@ -6,11 +6,11 @@ Calltrix is a desktop SIP softphone built with:
 - Desktop runtime: Tauri v2
 - Backend: Rust (SIP signaling, RTP/media, persistence)
 
-The `0.1` release boundary is Windows-first. Its supported network/media path is
-IPv4 UDP SIP with plain G.711 RTP audio. Persisted model fields for future
-TCP/TLS, SRTP, ICE, proxy, video, conference, and additional OS support remain
-backward-compatible, but Rust capability guards fail closed before side effects.
-See [ADR-0001](adr/0001-windows-first-alpha-capabilities.md).
+The `0.1` release boundary is Windows-first. The candidate adds experimental
+IPv4 SIP over TLS with required SDES-SRTP or explicit plain RTP alongside
+UDP SIP with plain RTP. Audio remains G.711. [Proposed ADR-0007](adr/0007-tls-sdes-srtp.md)
+describes the change to [ADR-0001](adr/0001-windows-first-alpha-capabilities.md).
+Approval and real PBX evidence remain pending.
 
 ## Runtime boundaries
 - `src/` contains UI, navigation, state stores, and typed API wrappers.
@@ -34,9 +34,11 @@ See [ADR-0001](adr/0001-windows-first-alpha-capabilities.md).
   secondary launches request a best-effort restore and focus of the existing
   main window without replacing SIP, media, or domain safety controls. See
   [ADR-0003](adr/0003-single-instance-desktop-lifecycle.md).
-- Account lifecycle commands serialize changes. Before registering another
-  account, the backend waits for a correlated successful unregister response
-  from the previous account's registrar.
+- Account lifecycle commands serialize changes. Switching accounts normally
+  requires a matching response confirming removal of the previous binding.
+  If the TLS connection closes before confirmation, the backend keeps the
+  binding identity and expiry in memory. Until expiry, only the same account
+  can reconnect over TLS with its original registrar, port and SIP identity.
 - Settings patches are merged, normalized, persisted, and published while holding one write lock.
 - Account-list writes clear passwords from JSON, sync a same-directory temporary
   file, atomically replace `accounts.json`, and publish the new in-memory list
@@ -49,13 +51,21 @@ See [ADR-0001](adr/0001-windows-first-alpha-capabilities.md).
   cap and Timer F termination. Final responses cancel only the correlated
   account/Call-ID/branch/CSeq transaction; timeout cleanup cannot remove a
   replacement transaction.
+- The SIP receive loop services initial INVITE retries and deadlines,
+  incoming final response retransmissions, and ACK waits. The call owns
+  the current attempt. Cached packets can contain authentication material
+  or SDES keys and must stay out of logs, reports and storage.
+  See [calls and audio](DESKTOP_RELIABILITY.md#calls-and-audio) for timing.
+- A native supervisor opens each RTP session's devices and cleans up its
+  workers. SIP stops media processing before publishing disconnection.
+  Driver shutdown can finish asynchronously.
 
 ## SIP account configuration
 
-- The account editor exposes only the supported Windows-alpha path: account
-  label, registrar host and port, SIP username/domain, authentication username,
-  password, display name, dialing prefix, REGISTER refresh, UDP keep-alive, and
-  registration eligibility. Future proxy, TCP/TLS, SRTP, ICE/STUN, presence,
+- The account editor exposes connection security, account label, registrar
+  host and port, SIP username/domain, authentication username, password,
+  display name, dialing prefix, REGISTER refresh, keep-alive and registration
+  eligibility. Future proxy, cleartext TCP, ICE/STUN, presence,
   dial-plan, caller-privacy, address-rewrite, voicemail/MWI, and session-timer
   fields remain fail-closed and are not presented as working controls.
 - Dialing prefix, registration refresh, and keep-alive are stored independently
@@ -69,11 +79,43 @@ See [ADR-0001](adr/0001-windows-first-alpha-capabilities.md).
   explicitly reconnect before the new values are used. Outgoing-call setup also
   verifies that the current account exactly matches a successfully registered,
   non-unregistering snapshot before allocating call or media resources.
+  Before sending the INVITE, it rechecks the same registration Call-ID
+  and destination after audio setup. The request uses the registered
+  endpoint without a second DNS lookup. INVITE, REFER and transfer BYE
+  challenges require the original active registration and matching
+  registrar endpoint before generating a Digest response.
 - A blank password preserves the keychain secret only for non-identity edits.
-  Changing registrar host/port, SIP username/domain, or authentication username
-  requires explicit password re-entry when a secret is already stored. The
+  Changing registrar host/port, connection security, SIP username/domain
+  or authentication username requires explicit password re-entry when a
+  secret is already stored. The
   runtime tracks credential availability as absent, present, or unavailable;
   an identity-changing edit fails closed when keychain state cannot be resolved.
+  If a required secret is unavailable, registration is blocked until the
+  vault is accessible or the user supplies a replacement password.
+
+## Signaling and audio security
+
+The editor maps [connection presets](../README.md#connect-a-test-account)
+onto the existing per-account `transport` and `srtp` fields.
+`capabilities.rs` rejects unsupported combinations. The legacy global
+`enableSrtp` switch cannot enable media encryption.
+
+- `sip/wire.rs` owns the UDP socket and bounded TLS connections. It verifies
+  the configured server name with platform trust. A generation-specific
+  token identifies each TLS connection internally. Responses, dialog
+  requests and authentication stay on that connection. A reconnect cannot
+  take over its transactions. A successful enqueue precedes the asynchronous
+  TLS write and does not guarantee delivery.
+- `sip/sdes.rs` checks media profiles, crypto tags and directional key
+  material before installing SRTP. The codec parser receives a projection
+  without SDES attributes. Secure calls wait for a final answer.
+- `rtp/srtp.rs` protects audio on the network workers, outside device
+  callbacks. It enforces authentication and replay checks before RTP
+  source learning or playout. Hold and resume preserve the contexts.
+- The optional `mediaSecurity` field on active calls and call-state events
+  reports `tlsSrtp`, `tlsRtp` or `udpRtp` using runtime evidence. A missing
+  value cannot establish protection. Only installed SRTP on a connected
+  call can set the existing `isEncrypted` flag.
 
 ## Outgoing call coordination
 
@@ -104,8 +146,14 @@ remain separate work. See the [dialer workflow](DIALER_WORKFLOW.md).
   digits, hyphens, or underscores before account, registration, call, or
   messaging operations are delegated to runtime services.
 - Shell access should remain minimal and explicitly justified.
-- Incoming alpha SIP requests must match an active registered AOR and the
-  resolved registrar source IP, or target that registration's Contact. Existing
+- Message threads group stored rows by account and remote number, including
+  rows written before account-specific threads. The database reserves a
+  pending outgoing row before SIP dispatch. A retry must claim the exact
+  failed row and retains its delivery ID. A late local send result cannot
+  overwrite a delivery event. Recovery never resends text automatically.
+- Incoming alpha SIP requests must target an active registered AOR or its
+  Contact and arrive on that TLS connection or from the resolved UDP
+  registrar IP, according to the account transport. Existing
   dialog termination retains exact peer/dialog checks after unregister. Separate
   inbound SBCs require a future explicit trust configuration.
 
@@ -153,8 +201,9 @@ parsing reports. The renderer receives session times and aggregates. See
 [ADR-0004](adr/0004-versioned-keychain-credential-references.md) proposes
 immutable versioned keychain slots, an internal persisted credential reference,
 `accounts.json` as the sole commit point, and a cleanup-only recovery journal.
-Its status is **Proposed**: it does not change the accepted architecture or
-authorize migration, downgrade handling, or deletion of raw corrupt backups.
-Working-tree implementation must not be treated as accepted or release-ready
-until maintainers approve the ADR and its destructive-data policy and the
-required validation evidence is recorded.
+The candidate checks every legacy disk password against the vault before
+rewriting the account list. A missing file cannot confirm a pending removal.
+Corrupt originals and historical account backups move to private
+[recovery folders](SECURITY_MODEL.md#account-recovery) that may still contain
+passwords. The ADR remains **Proposed**. Migration, downgrade, credential
+cleanup and retention need maintainer approval and validation before release.

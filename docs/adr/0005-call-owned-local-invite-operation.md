@@ -48,6 +48,10 @@ Keep Request-URI and destination private to SIP state. Exclude them from IPC, pe
 
 ## Compatibility And Migration
 
+[Proposed ADR-0007](0007-tls-sdes-srtp.md) extends this UDP scope
+to the exact TLS connection for TLS accounts. The attempt identity remains
+call-owned on both transports.
+
 No frontend, IPC, database, settings, keychain, filesystem or package migration is required. UDP and existing same-IP/different-port response behavior remain supported. Forked 2xx handling, proxy route-set correctness, non-2xx ACK, authentication header selection and transaction timers remain outside the scope of this ADR.
 
 ## Validation

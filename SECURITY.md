@@ -4,8 +4,8 @@
 
 Maintainers prioritize the current Windows alpha. There is no long-term
 support commitment for previous development builds. The
-[compatibility matrix](docs/COMPATIBILITY_MATRIX.md) describes the limitations
-of unencrypted SIP and RTP.
+[compatibility matrix](docs/COMPATIBILITY_MATRIX.md) describes experimental
+TLS and SDES-SRTP support and the risks of unencrypted modes.
 
 ## Report a vulnerability privately
 

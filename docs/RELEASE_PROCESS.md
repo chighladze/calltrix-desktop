@@ -14,11 +14,13 @@ Calltrix follows Semantic Versioning.
 
 ## Release checklist
 1. Update the [changelog](../CHANGELOG.md) and draft the release notes. For
-   [v0.1.0](releases/v0.1.0.md), review the credential migration, downgrade and
-   data deletion risks in [ADR-0004](adr/0004-versioned-keychain-credential-references.md)
-   and the profile isolation and transfer risks in
-   [ADR-0006](adr/0006-windows-portable-profile.md). Both proposals need
-   maintainer review.
+   [v0.1.0](releases/v0.1.0.md), review credential migration, downgrade,
+   [recovery file retention](SECURITY_MODEL.md#account-recovery) and vault
+   cleanup under [ADR-0004](adr/0004-versioned-keychain-credential-references.md).
+   Review [INVITE transaction ownership](adr/0005-call-owned-local-invite-operation.md),
+   [Portable profile isolation and transfer](adr/0006-windows-portable-profile.md)
+   and [verified SIP TLS and required SDES-SRTP](adr/0007-tls-sdes-srtp.md).
+   These proposals need maintainer review.
 2. Confirm CI green for lint/build/tests.
    Run `npm run release:check` to verify package/config/lockfile versions and
    installed dependencies. `npm run release:snapshot -- <new-directory>` may
@@ -66,9 +68,9 @@ be absent from both the Windows build and application dependency trees.
 | [RUSTSEC-2026-0370](https://rustsec.org/advisories/RUSTSEC-2026-0370.html) | zvariant 5.9.2 | Linux D-Bus dependency |
 | [RUSTSEC-2026-0372](https://rustsec.org/advisories/RUSTSEC-2026-0372.html) | zvariant_derive 5.9.2 | Linux D-Bus dependency |
 
-Earlier maintenance warnings for fxhash, proc-macro-error and the five
-unic crates are restricted to reviewed versions. The glib warning requires
-its absence from the Windows graphs. The legacy rand 0.7.3 warning requires
+Maintenance warnings for fxhash and proc-macro-error are restricted to
+reviewed versions. The glib warning requires its absence from the Windows
+graphs. The legacy rand 0.7.3 warning requires
 a build-only dependency without the log feature. Vulnerabilities, withdrawn
 crate versions, filtered reports and unreviewed findings block the check.
 Run `node --test scripts/audit-windows.test.mjs` to test the rejection cases.

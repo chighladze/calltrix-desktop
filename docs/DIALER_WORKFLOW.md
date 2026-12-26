@@ -7,6 +7,13 @@ Switching accounts waits for the previous account to confirm Offline. Online
 and Call are unavailable during that transition. If unregistration fails, the
 previous account remains selected so the user can retry.
 
+Use a trusted test network. Review the [connection setting](../README.md#connect-a-test-account)
+before going online. The active call view and compact call bar show the
+protection reported for a connected or held call. **TLS + SRTP** means
+encrypted signaling and audio to your provider. **Audio unencrypted**
+means only signaling uses TLS. **Unencrypted** applies to UDP and plain RTP.
+If you see **Security unknown**, treat the call as unprotected.
+
 ## Place a call
 
 1. Add a SIP account in Settings if none exists, then choose it from the account

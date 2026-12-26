@@ -58,9 +58,16 @@ Each versioned keychain value contains a versioned envelope with the password
 and a SHA-256 binding over the canonical authentication identity:
 
 ```text
-SHA-256("v1\0" || registrar || "\0" || port || "\0" || username ||
+SHA-256(profile || "\0" || registrar || "\0" || port || "\0" || username ||
         "\0" || domain || "\0" || authentication_username)
 ```
+
+The UDP/plain RTP profile retains the original `v1` prefix. Under
+[proposed ADR-0007](0007-tls-sdes-srtp.md), the binding uses `v2-tls-srtp`
+for required SRTP and `v2-tls-rtp` for plain RTP over TLS signaling.
+Unsupported combinations use a separate `v2-unsupported` prefix and cannot
+register. A change of profile requires re-entry of a stored password.
+These prefixes apply to the binding input only.
 
 The serialized field names and envelope prefix are versioned. Reads reject an
 unknown version, malformed envelope, unexpected field, invalid reference, or

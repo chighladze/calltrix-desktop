@@ -32,5 +32,10 @@ still in use, wait a few seconds and retry. Eject removable drives safely.
 To update, back up the whole folder, then replace the application files
 with those from the new portable archive. Keep the existing data/ folder.
 
-This alpha uses unencrypted SIP and RTP. Use a trusted test network and avoid
-sensitive calls, messages and PIN entry.
+Use a trusted test network and avoid sensitive calls, messages and PINs.
+New accounts default to experimental TLS + SRTP on port 5061. Enter the
+server name on the certificate. Windows must trust its issuer and the
+server must support SDES-SRTP. Check the label on the connected call.
+Your provider can access the audio. TLS only leaves audio unencrypted.
+UDP + RTP leaves calls and messages unencrypted. Existing accounts keep
+their settings. Calltrix never switches modes automatically.

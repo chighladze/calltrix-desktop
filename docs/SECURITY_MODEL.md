@@ -7,6 +7,7 @@
 
 ## Threats
 - Credential leakage through logs or weak local storage
+- SIP peer impersonation, media interception, tampering and replay
 - Over-privileged desktop capabilities
 - Dependency supply-chain compromise
 
@@ -27,6 +28,28 @@ profile ID can share credentials on the same Windows account. Moving or
 deleting a folder does not transfer or erase passwords. See the
 [Portable instructions](../scripts/portable-readme.txt).
 
+### Account recovery
+
+Use a fresh test profile for the alpha. Older account files and backups may
+contain passwords. On startup Calltrix moves a corrupt or oversized
+`accounts.json` and old `accounts.corrupt-*.bak` files into separate private
+`account-recovery-<UUID>` directories in the profile. The original content
+remains there as `accounts.json` or `legacy.bak`. These files are unencrypted.
+Keep them out of support reports and shared folders. Moving a Portable
+profile can also move these files.
+
+If Calltrix reports that an account file was preserved, close the app before
+restoring a trusted profile, or explicitly add your test accounts again.
+If accounts are locked, close Calltrix, check file access and retry under
+the original Windows user with the original credential vault. A failed
+migration can leave passwords in the old file. If verification still fails,
+start with a fresh profile and re-enter the test credentials there.
+
+An unavailable stored password blocks registration. Re-enter the password
+when prompted or restore access to the vault and restart. Downgrading after
+migration may also require re-entry. File backups alone cannot restore the
+Windows vault. See [proposed ADR-0004](adr/0004-versioned-keychain-credential-references.md).
+
 ### Traffic when you use a SIP account
 
 When you connect an account, DNS lookups can reveal the server name.
@@ -35,11 +58,40 @@ server. Registration refreshes and configured keep-alives can continue while
 you are online, even between calls.
 
 Calls and messages send addressing information and signaling to your SIP
-service. A message includes its text. During calls, RTP carries audio to
-and from the negotiated media endpoints. The alpha uses unencrypted SIP
-and RTP. Use a trusted test network and avoid sensitive conversations,
-messages and PINs. Check the [compatibility limits](COMPATIBILITY_MATRIX.md)
-and your provider's data practices.
+service. A message includes its text. During calls, audio travels to and
+from the negotiated media endpoints. Use a trusted test network and avoid
+sensitive conversations, messages and PINs in every mode.
+
+- **TLS + SRTP** encrypts SIP traffic to the server named in your account.
+  Windows verifies the certificate chain and server identity. SRTP
+  encrypts and authenticates audio packets. SDES carries the media keys
+  inside SIP, so the PBX can read them and other call legs may be
+  unencrypted. This mode provides no end-to-end guarantee.
+- **TLS only** protects SIP traffic, including MESSAGE text and SIP INFO
+  digits on the connection to the server. Anyone who can observe the
+  plain RTP stream can hear the audio.
+- **UDP + RTP** exposes signaling, messages, digits and audio on the
+  network. Source address checks cannot prevent impersonation.
+
+The account setting determines which mode Calltrix requests. There is
+no automatic downgrade after a certificate or media negotiation failure.
+Check the [connected call label](../README.md#connect-a-test-account)
+and your provider's data practices. Network observers can still see
+addresses and packet timing. Keep packet captures and raw SIP traces
+private because they may contain keys or other sensitive data.
+
+Outgoing messages require the current account registration. Replies and
+retries stay with the original account and recipient, even when two accounts
+use the same extension. If a delivery result is missing after a timeout or
+restart, check with the recipient before retrying. They may already have
+received the text.
+
+Once an account has messages, add a separate account to use another SIP
+server, port, transport, domain, username or authentication ID. You can
+still change the password and display preferences. Changing connection security requires
+re-entry of a stored password. A downgrade to an older client may
+combine conversations with the same number. Avoid opening the test profile
+in older versions.
 
 ### Diagnostics and the Windows runtime
 

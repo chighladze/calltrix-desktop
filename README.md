@@ -6,8 +6,9 @@ for voice calls and messages.
 
 **Windows x64 alpha.** The [v0.1.0 release notes](docs/releases/v0.1.0.md)
 are a draft. The candidate packages are unsigned. Windows may warn you when
-you run them. This alpha uses unencrypted SIP and RTP. Test on a trusted
-network with a test account and avoid sensitive calls, messages and PINs.
+you run them. TLS and SRTP are experimental. Use a fresh profile and a
+test account on a trusted test network. Avoid sensitive calls, messages
+and PINs in this alpha.
 
 ## Choose a Windows package
 
@@ -26,6 +27,9 @@ The first launch creates a fresh profile with its own settings, account
 details, contacts, call history, messages, notes and WebView data. The folder
 is unencrypted. Protect it and any backups. Windows stores SIP passwords
 separately in your credential vault. Close Calltrix before moving the folder.
+Older profiles and private recovery folders can still contain passwords.
+Review the [account recovery precautions](docs/SECURITY_MODEL.md#account-recovery)
+before moving or backing up an existing profile.
 Keep `data/portable.id` with the profile. On a different Windows account or
 computer you may need to enter the passwords again. See the
 [transfer and update instructions](scripts/portable-readme.txt) for NTFS
@@ -38,9 +42,31 @@ maintainer approval. The [SignPath integration](docs/SIGNPATH.md) is disabled.
 See the [release process](docs/RELEASE_PROCESS.md) and the
 [privacy policy](docs/SECURITY_MODEL.md#privacy-policy).
 
+## Connect a test account
+
+1. In Settings, choose **Add SIP account**. Enter the server name your
+   phone system administrator gave you and the test account credentials.
+2. Under **Registrar → Connection security**, keep **TLS + SRTP** if the
+   server supports SDES-SRTP. Use the suggested port unless your administrator
+   specifies another one. Save, select the account and go online.
+3. Place a test call. **Online** confirms registration. Check the label on
+   the connected call to see how the audio is protected.
+
+| Setting | Suggested port | Connected call label | Protection |
+| --- | --- | --- | --- |
+| TLS + SRTP (default for new accounts) | 5061 | TLS + SRTP | SIP, messages and audio encrypted to your provider |
+| TLS only | 5061 | Audio unencrypted | SIP and messages encrypted to the server |
+| UDP + RTP | 5060 | Unencrypted | Signaling, messages and audio sent in the clear |
+
+Calltrix keeps existing accounts unchanged and never switches to a weaker
+mode after an error. **Security unknown** means the app could not confirm
+the call's protection. Your provider can access the audio even with SRTP.
+See [certificate and account setup](docs/COMPATIBILITY_MATRIX.md#connection-setup)
+if registration or calls fail.
+
 ## Features
 
-- IPv4 UDP SIP registration and basic call handling
+- IPv4 SIP registration over TLS or UDP and basic call handling
 - Active call controls (hold, mute, and SIP INFO DTMF)
 - Contacts and call history management
 - [My Day](docs/MY_DAY.md) with local SIP sessions, call statistics, hourly activity and reminders
@@ -50,19 +76,25 @@ See the [release process](docs/RELEASE_PROCESS.md) and the
 
 ## Compatibility and limitations
 
-- G.711 PCMA/PCMU audio with plain RTP only
+- G.711 PCMA/PCMU audio with SDES-SRTP or plain RTP
+- on outgoing calls, SRTP audio starts after the final answer. Plain RTP
+  can play early audio before answer. The microphone waits for answer in
+  all modes
 - DTMF through SIP INFO only
-- no TCP/TLS signaling, SRTP, ICE, STUN, or outbound proxy routing
+- Messaging requires an online account. Incoming messages are limited to
+  dialable senders in its SIP domain. Use a separate account to change the
+  server, port, SIP transport or identity once the account has messages.
+- no cleartext TCP, optional SRTP, DTLS-SRTP, ICE, STUN or outbound proxy routing
 - no unattended automatic answer, automatic forwarding, local call recording,
   video calls or conference mixer
 - blind REFER transfer for connected or held calls, with provider
   interoperability still to be verified. Attended transfer is unavailable
-- new incoming SIP traffic must originate from the resolved registrar IP and
-  target the registered account or its Contact address. Existing dialogs
-  retain their own identity and peer checks after registration goes offline
+- new incoming SIP requests must arrive over the registered TLS connection
+  or, for UDP accounts, from the resolved registrar IP. They must target
+  the registered account or its Contact address
 
-An attacker on an untrusted network could observe or spoof communication.
-Registrar IP checks cannot authenticate a peer. See the
+An attacker on an untrusted network could observe or spoof UDP SIP or
+plain RTP. Registrar IP checks cannot authenticate a peer. See the
 [compatibility matrix](docs/COMPATIBILITY_MATRIX.md) for the full limits.
 Windows x64 is the only packaging target for this alpha. Compatibility with
 specific Windows builds, SIP providers and audio devices still needs testing.

@@ -1,9 +1,9 @@
 # Desktop reliability
 
-The current implementation adds local reliability improvements within the
-Windows-first UDP SIP / G.711 release boundary. Device and provider compatibility
-still require manual qualification; these changes do not enable encrypted media,
-video, conference mixing, remote diagnostics or automatic updates.
+The Windows candidate uses G.711 with [three connection settings](../README.md#connect-a-test-account).
+Device and provider compatibility still require manual qualification.
+Video, conference mixing, remote diagnostics and automatic updates remain
+outside this alpha.
 
 ## Calls and audio
 
@@ -12,33 +12,79 @@ starts answering, a delayed Decline from either window cannot interrupt setup
 or end the conversation. If setup fails and the call rings again, the operator
 can retry Answer or choose Decline. Hang up still ends an established call.
 
-For incoming calls, Calltrix starts sending and accepting audio RTP only after
-the local socket sends the complete initial `200 OK`. SDP determines which
-directions can start. RTP does not wait for the ACK. A manual Answer includes
-the microphone and speaker mute settings so they apply from the first frame.
+For an incoming call over UDP, Calltrix enables audio once the local socket
+accepts the complete `200 OK` datagram. Over TLS, Calltrix waits for the
+matching ACK on the same connection before enabling audio. This also applies
+when the peer sends a re-INVITE over TLS. SDP determines which audio
+directions can start.
+
+When you answer manually, the microphone and speaker mute settings apply
+from the first frame.
 If storage denies access to the microphone preference, the answering window
 defaults to a muted microphone. Changes that cannot be saved apply only in
 the window where they were made. Muting the microphone still allows RTP
 carrying silence.
 
-For outgoing calls, Calltrix can accept early audio before the first SDP
-response. Sending requires compatible SDP that permits transmission, which
-can arrive in a `183 Session Progress` response.
+An outgoing UDP INVITE retries after 500 ms with a doubling interval
+(Timer A). With no matching response, that attempt times out at 32 seconds
+(Timer B). A matching provisional response stops both timers. A challenge
+starts a new transaction. The original 64-second setup deadline still
+applies across provisional responses and authentication retries. Device
+preparation happens before this signaling deadline starts. TLS keeps
+the deadlines and omits UDP transaction retries.
 
-Hold/resume waits for its SIP response rather than treating UDP transmission as
-success. Refusal restores the previous state; timeout or 408/481 ends the dialog.
-BYE/CANCEL retries are bounded and correlated to their transaction. Local hangup
-releases media immediately; it is not proof of remote termination. Existing
-dialogs can receive valid termination after Offline, without admitting new calls.
+Outgoing calls start with both RTP directions closed. Compatible SDP in a
+`183 Session Progress` can enable reception of early audio for plain RTP.
+Required SRTP waits for the final answer in both directions. Transmission
+requires a successful final answer with compatible SDP that permits it.
+An initial authentication retry closes early media until the new attempt
+negotiates it. RTP must come from the IP advertised in SDP. Calltrix can
+learn a new source port on that IP after validating consecutive packets.
+
+For up to 32 seconds, a call can retain up to eight recent INVITE ACKs.
+A matching duplicate final response can trigger another ACK even after
+an authentication retry or hold request has replaced the original INVITE.
+Replaying the ACK leaves the current transaction and media unchanged.
+
+After answering an INVITE or re-INVITE, Calltrix repeats its `200 OK` until
+a matching ACK, dialog termination or a 32-second timeout. Retries start
+after 500 ms and double up to four seconds. A timeout ends the active call
+and starts BYE. Local hangup during this wait stops media immediately and
+defers BYE until ACK or timeout. A simultaneous remote BYE ends the wait.
+Overlapping re-INVITEs get `491 Request Pending` while the ACK is outstanding.
+Hold, resume and blind transfer must wait for the ACK.
+
+For tracked incoming calls, a decline or cancellation ends the local call
+immediately. On UDP, Calltrix repeats the final INVITE response, such as `486` or
+`487`, until the matching transaction ACK or the 32-second timeout. This
+timeout sends no BYE and does not add another history entry.
+
+Hold/resume waits for its SIP response. Refusal restores the previous state.
+A timeout or 408/481 ends the dialog. UDP BYE/CANCEL retries are bounded
+and correlated to their transaction. Local hangup
+releases media immediately. Only a peer response can confirm remote
+termination. Existing dialogs can receive valid termination after Offline,
+without admitting new calls.
+
+Losing a TLS connection ends its calls and clears the local registration.
+The registrar may still have the old binding. You can reconnect the same
+account over TLS with the same server, port and SIP identity. To switch
+accounts or transports, wait for any unconfirmed binding to expire.
+
 Registration exposes unregistering, confirmed unregistered and unregisterFailed.
-The dialer and Settings share one native account switch. The next account
-starts registration only after the registrar confirms each previous binding's
-unregister request. If a `200 OK` still lists the client's old contact with a
+The dialer and Settings share one native account switch. For live connections,
+the registrar must confirm removal of the previous binding before the next
+account can register. If a `200 OK` still lists the client's old contact with a
 positive or unclear lifetime, the next account stays offline. The user can
 retry going offline on the previous account after a failed confirmation. The
 dialer status tooltip and the account card in Settings show the reported reason
 when available, such as a timeout, a SIP refusal code, or a contact still listed
 by the registrar. An active dialog can still receive its BYE.
+
+The initial audio setup wait is limited to ten seconds. If two session
+opens or shutdowns are unfinished, a new open returns a busy error.
+Calltrix can stop processing audio while the driver is still closing.
+A hung driver can keep the device busy until restart.
 
 Microphone/output workers detect device errors and stalled callbacks, release
 the old stream, and retry with bounded cadence. Default selection follows the
@@ -113,8 +159,8 @@ completed call. The report shows UTC start, connection and end times, the
 client's observed end reason, a received SIP response code when applicable,
 and the initial answer ACK status for an answered incoming call. A received
 BYE identifies the peer's SIP request. Remote operator intent and PBX hangup
-causes require independent PBX evidence. The 32-second ACK observation is
-diagnostic and does not change the call state.
+causes require independent PBX evidence. A missing ACK can end an active
+call with a signaling timeout. A late ACK does not change a saved report.
 
 New reports show the source of the answer attempt and of the event that ended
 the call. These distinguish the main window, incoming window, answer hotkey,
@@ -129,7 +175,8 @@ The end reason remains visible alongside that stage.
 
 The report counts received and sent audio RTP packets and observed missing
 audio frames separately before and after the client accepts an outgoing
-call's final answer or successfully sends the incoming answer. The receiver
+call's final answer or the local transport accepts the incoming answer.
+The receiver
 counts missing frames when it detects a gap. A zero means the client read
 that counter. A phase with no observations is shown as unavailable.
 A call that ended before answer has no conversation phase. If a call ends
