@@ -16,7 +16,7 @@ use super::logging::mask_phone;
 use super::parsing::{
     collect_via_headers, extract_display_name, extract_header, extract_param,
     extract_sdp_connection, extract_single_header, extract_tag_from_to, extract_uri_from_header,
-    extract_user_from_uri_str,
+    extract_user_from_uri_str, validated_tag,
 };
 use super::sdp::{
     build_rejected_video_mline, build_sdp_ex, negotiate_incoming_audio_offer,
@@ -58,6 +58,9 @@ struct ParsedInviteEnvelope<'a> {
     call_id: &'a str,
     from: &'a str,
     to: &'a str,
+    remote_tag: String,
+    local_tag: Option<String>,
+    via_branch: String,
     cseq: u32,
     body: &'a str,
 }
@@ -86,16 +89,20 @@ fn parse_invite_envelope(msg: &str) -> Result<ParsedInviteEnvelope<'_>, InviteEn
         .split_whitespace()
         .next()
         .is_some_and(|transport| transport.eq_ignore_ascii_case("SIP/2.0/UDP"))
-        || !extract_param(via, "branch").is_some_and(|branch| branch.starts_with("z9hG4bK"))
     {
         return Err(InviteEnvelopeError::BadRequest);
     }
+    let via_branch = extract_param(via, "branch")
+        .filter(|branch| branch.starts_with("z9hG4bK") && branch.len() <= 128)
+        .ok_or(InviteEnvelopeError::BadRequest)?;
 
     let from = extract_single_header(msg, "From").ok_or(InviteEnvelopeError::BadRequest)?;
-    if extract_tag_from_to(from).is_empty() {
-        return Err(InviteEnvelopeError::BadRequest);
-    }
     let to = extract_single_header(msg, "To").ok_or(InviteEnvelopeError::BadRequest)?;
+    let remote_tag = validated_tag(from)
+        .ok()
+        .flatten()
+        .ok_or(InviteEnvelopeError::BadRequest)?;
+    let local_tag = validated_tag(to).map_err(|_| InviteEnvelopeError::BadRequest)?;
     let contact = extract_single_header(msg, "Contact").ok_or(InviteEnvelopeError::BadRequest)?;
     let contact_uri = extract_uri_from_header(contact).ok_or(InviteEnvelopeError::BadRequest)?;
     if !contact_uri
@@ -106,7 +113,12 @@ fn parse_invite_envelope(msg: &str) -> Result<ParsedInviteEnvelope<'_>, InviteEn
         return Err(InviteEnvelopeError::BadRequest);
     }
     let call_id = extract_single_header(msg, "Call-ID").ok_or(InviteEnvelopeError::BadRequest)?;
-    if call_id.is_empty() || call_id.chars().any(char::is_whitespace) {
+    if call_id.is_empty()
+        || call_id.len() > 256
+        || from.len() > 1024
+        || to.len() > 1024
+        || call_id.chars().any(char::is_whitespace)
+    {
         return Err(InviteEnvelopeError::BadRequest);
     }
 
@@ -161,6 +173,9 @@ fn parse_invite_envelope(msg: &str) -> Result<ParsedInviteEnvelope<'_>, InviteEn
         call_id,
         from,
         to,
+        remote_tag,
+        local_tag,
+        via_branch,
         cseq,
         body,
     })
@@ -187,8 +202,7 @@ impl SipEngine {
         let call_id_h = envelope.call_id;
         let from = envelope.from;
         let to = envelope.to;
-        let request_remote_tag = extract_tag_from_to(from);
-        let request_local_tag = extract_tag_from_to(to);
+        let request_local_tag = envelope.local_tag.as_deref().unwrap_or_default();
         let request_cseq = envelope.cseq;
 
         let existing = {
@@ -197,19 +211,39 @@ impl SipEngine {
                 .iter()
                 .find(|(_, c)| c.call_id_header == call_id_h)
                 .map(|(id, call)| {
+                    // A 491 can advance the peer sequence while the older
+                    // transaction still needs its 200 and matching ACK.
+                    let pending = call
+                        .pending_answer
+                        .as_ref()
+                        .is_some_and(|answer| answer.cseq == request_cseq);
                     let disposition = classify_incoming_invite(
                         &call.remote_tag,
                         &call.local_tag,
                         call.incoming_invite_cseq,
-                        call.remote_invite_cseq,
-                        &request_remote_tag,
-                        &request_local_tag,
+                        if pending {
+                            request_cseq
+                        } else {
+                            call.remote_invite_cseq
+                        },
+                        &envelope.remote_tag,
+                        request_local_tag,
                         request_cseq,
                     );
-                    let cached_response = call
+                    let cached = call
                         .last_incoming_invite_response
-                        .as_ref()
-                        .filter(|cached| cached.cseq == request_cseq)
+                        .iter()
+                        .chain(&call.last_rejected_invite_response)
+                        .find(|cached| cached.cseq == request_cseq);
+                    // Responses copy the request Via chain verbatim. Never
+                    // replay a cached answer across transaction branches.
+                    let cached_response = cached
+                        .filter(|cached| {
+                            extract_header(&cached.response, "Via")
+                                .and_then(|via| extract_param(via, "branch"))
+                                .as_deref()
+                                == Some(envelope.via_branch.as_str())
+                        })
                         .map(|cached| cached.response.clone());
                     let source_trusted = call
                         .remote_addr
@@ -227,13 +261,11 @@ impl SipEngine {
                     let _ = socket.try_send_to(response.as_bytes(), src);
                 }
             }
-            Some((_, IncomingInviteDisposition::Retransmission, None, true)) => {
-                debug!("[SIP] Ignoring INVITE retransmission without a cached response");
-            }
             Some((call_id, IncomingInviteDisposition::NewReinvite, _, true)) => {
                 self.handle_re_invite(call_id, msg, src, request_cseq);
             }
-            Some((_, IncomingInviteDisposition::InvalidDialog, _, true)) => {
+            Some((_, IncomingInviteDisposition::Retransmission, None, true))
+            | Some((_, IncomingInviteDisposition::InvalidDialog, _, true)) => {
                 let response = build_in_dialog_invite_error_response(
                     481,
                     "Call/Transaction Does Not Exist",
@@ -541,6 +573,10 @@ impl SipEngine {
             incoming_invite_cseq: invite_cseq,
             remote_invite_cseq: invite_cseq,
             last_remote_bye_cseq: None,
+            pending_answer: None,
+            completed_acks: Default::default(),
+            answer_cancel: None,
+            last_rejected_invite_response: None,
             last_incoming_invite_response: Some(super::types::CachedInviteResponse {
                 cseq: invite_cseq,
                 response: ringing.clone(),
@@ -568,6 +604,7 @@ impl SipEngine {
             connected_at: None,
             history_recorded: false,
             account_id,
+            registration_id: inbound_account.registration_id,
             incoming_invite_branch: Some(incoming_via_branch),
             local_user: local_user.clone(),
             local_domain: local_domain.clone(),
@@ -700,10 +737,12 @@ impl SipEngine {
                     ),
                     None,
                 )
-            } else if call
-                .local_invite
-                .as_ref()
-                .is_some_and(LocalInviteOperation::is_pending_reinvite)
+            } else if call.pending_answer.is_some()
+                || call.pending_refer.is_some()
+                || call
+                    .local_invite
+                    .as_ref()
+                    .is_some_and(LocalInviteOperation::is_pending_reinvite)
             {
                 (
                     build_in_dialog_invite_error_response(
@@ -757,6 +796,18 @@ impl SipEngine {
                     sdp_len = sdp.len(),
                 );
 
+                // Commit media only after the complete answer was accepted.
+                // On send failure a repeated offer can be processed again.
+                if !matches!(socket.try_send_to(response.as_bytes(), src), Ok(n) if n == response.len())
+                {
+                    warn!("[SIP] Re-INVITE answer send failed");
+                    return;
+                }
+                call.pending_answer = Some(super::answer::PendingAnswer::new(
+                    Instant::now(),
+                    request_cseq,
+                    src,
+                ));
                 rtp.set_remote_addr(remote_offer.remote_addr);
                 rtp.set_codec(remote_offer.codec);
                 rtp.set_media_permissions(
@@ -799,11 +850,17 @@ impl SipEngine {
             };
 
             call.remote_invite_cseq = request_cseq;
-            call.last_incoming_invite_response = Some(CachedInviteResponse {
+            let cached = CachedInviteResponse {
                 cseq: request_cseq,
                 response: response.clone(),
-            });
-            let _ = socket.try_send_to(response.as_bytes(), src);
+            };
+            if state_after.is_none() {
+                call.last_rejected_invite_response = Some(cached);
+                let _ = socket.try_send_to(response.as_bytes(), src);
+            } else {
+                call.last_incoming_invite_response = Some(cached);
+                call.last_rejected_invite_response = None;
+            }
             (response, state_after)
         };
 
@@ -822,6 +879,8 @@ impl SipEngine {
 #[cfg(test)]
 mod tests {
     use super::{parse_invite_envelope, InviteEnvelopeError};
+    use crate::sip::dialog::tests::request;
+    use tokio::net::UdpSocket;
 
     fn invite(extra_headers: &str, body: &str) -> String {
         format!(
@@ -837,6 +896,101 @@ Content-Type: application/sdp\r\n\
 {extra_headers}Content-Length: {length}\r\n\r\n{body}",
             length = body.len(),
         )
+    }
+
+    async fn receive(peer: &UdpSocket) -> String {
+        let mut bytes = [0; 2048];
+        let n = tokio::time::timeout(std::time::Duration::from_secs(2), peer.recv(&mut bytes))
+            .await
+            .unwrap()
+            .unwrap();
+        String::from_utf8(bytes[..n].to_vec()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn initial_invite_retransmission_requires_the_original_top_branch() {
+        use crate::models::CallState;
+        use crate::sip::dialog::tests::offline_dialog;
+        let (engine, peer) = offline_dialog(CallState::Ringing).await;
+        engine.calls.write().clear();
+        let src = peer.local_addr().unwrap();
+        let body = "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=-\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=audio 4000 RTP/AVP 0\r\na=sendrecv\r\n";
+        let message = invite("", body).replace("1001@pbx.example", "alice@example.com");
+        engine.handle_incoming_invite_or_reinvite(&message, src);
+        assert!(receive(&peer).await.starts_with("SIP/2.0 100 "));
+        let ringing = receive(&peer).await;
+        assert!(ringing.starts_with("SIP/2.0 180 "));
+        engine.handle_incoming_invite_or_reinvite(
+            &message.replace("z9hG4bK-invite", "z9hG4bK-other"),
+            src,
+        );
+        assert!(receive(&peer).await.starts_with("SIP/2.0 481 "));
+        engine.handle_incoming_invite_or_reinvite(&message, src);
+        assert_eq!(receive(&peer).await, ringing);
+        assert_eq!(engine.get_active_calls().len(), 1);
+        let call_id = engine.get_active_calls()[0].call_id;
+        engine.hangup_call(call_id).unwrap();
+        let declined = receive(&peer).await;
+        assert!(declined.starts_with("SIP/2.0 486 "));
+        engine.handle_incoming_invite_or_reinvite(&message, src);
+        assert_eq!(receive(&peer).await, declined);
+        assert!(engine.get_active_calls().is_empty());
+    }
+
+    #[tokio::test]
+    async fn overlapping_reinvite_retains_the_pending_answer_and_its_own_rejection_after_ack() {
+        use crate::models::CallState;
+        use crate::sip::answer::PendingAnswer;
+        use crate::sip::dialog::tests::offline_dialog;
+        use crate::sip::types::CachedInviteResponse;
+        let (engine, peer) = offline_dialog(CallState::Connected).await;
+        let src = peer.local_addr().unwrap();
+        let now = std::time::Instant::now();
+        let response = "SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 192.0.2.10:5060;branch=z9hG4bK-dialog-1;rport\r\nCall-ID: dialog-call-id\r\nCSeq: 43 INVITE\r\nContent-Length: 0\r\n\r\n";
+        {
+            let mut calls = engine.calls.write();
+            let call = calls.get_mut(&1).unwrap();
+            call.remote_invite_cseq = 43;
+            call.last_incoming_invite_response = Some(CachedInviteResponse {
+                cseq: 43,
+                response: response.to_owned(),
+            });
+            call.pending_answer = Some(PendingAnswer::new(now, 43, src));
+        }
+        let original = request("INVITE", "Contact: <sip:bob@192.0.2.10>\r\n", "")
+            .replace("42 INVITE", "43 INVITE");
+        let overlap = original
+            .replace("43 INVITE", "44 INVITE")
+            .replace("z9hG4bK-dialog-1", "z9hG4bK-overlap");
+        engine.handle_incoming_invite_or_reinvite(&overlap, src);
+        let rejection = receive(&peer).await;
+        assert!(rejection.starts_with("SIP/2.0 491 "));
+        assert_eq!(engine.calls.read()[&1].remote_invite_cseq, 44);
+        engine.handle_incoming_invite_or_reinvite(&original, src);
+        assert_eq!(receive(&peer).await, response);
+        engine.service_pending_answers(now + std::time::Duration::from_secs(1));
+        assert_eq!(receive(&peer).await, response);
+        let ack = request("ACK", "", "").replace("42 ACK", "43 ACK");
+        engine.observe_invite_ack(&ack, src);
+        assert!(engine.calls.read()[&1].pending_answer.is_none());
+        engine.handle_incoming_invite_or_reinvite(&overlap, src);
+        assert_eq!(receive(&peer).await, rejection);
+        engine.handle_incoming_invite_or_reinvite(
+            &overlap.replace("z9hG4bK-overlap", "z9hG4bK-other"),
+            src,
+        );
+        assert!(receive(&peer).await.starts_with("SIP/2.0 481 "));
+        assert_eq!(engine.calls.read()[&1].state, CallState::Connected);
+        // A new transaction is no longer blocked on the earlier ACK. The
+        // synthetic offer has no media, so normal negotiation rejects it.
+        engine.handle_incoming_invite_or_reinvite(
+            &overlap
+                .replace("44 INVITE", "45 INVITE")
+                .replace("z9hG4bK-overlap", "z9hG4bK-new"),
+            src,
+        );
+        assert!(receive(&peer).await.starts_with("SIP/2.0 488 "));
+        assert_eq!(engine.calls.read()[&1].remote_invite_cseq, 45);
     }
 
     #[tokio::test]
@@ -880,6 +1034,28 @@ Content-Type: application/sdp\r\n\
 
     #[test]
     fn strict_invite_envelope_rejects_header_smuggling_and_duplicates() {
+        for suffix in [
+            ";tag=",
+            ";tag",
+            ";tag missing",
+            ";tag=one;TAG=two",
+            ";tag=invalid tag",
+        ] {
+            let malformed = invite("", "v=0\r\n").replace(
+                "To: <sip:1001@pbx.example>",
+                &format!("To: <sip:1001@pbx.example>{suffix}"),
+            );
+            assert_eq!(
+                parse_invite_envelope(&malformed).unwrap_err(),
+                InviteEnvelopeError::BadRequest
+            );
+        }
+        let ambiguous_via =
+            invite("", "").replace("z9hG4bK-invite", "z9hG4bK-invite;BRANCH=z9hG4bK-two");
+        assert_eq!(
+            parse_invite_envelope(&ambiguous_via).unwrap_err(),
+            InviteEnvelopeError::BadRequest
+        );
         let body_header = invite("", "Call-ID: body-only\r\n");
         let missing_real_call_id = body_header.replacen("Call-ID: incoming-call\r\n", "", 1);
         assert_eq!(

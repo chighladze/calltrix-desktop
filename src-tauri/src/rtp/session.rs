@@ -1,7 +1,7 @@
 // RTP session implementation for bidirectional audio transport.
 // Includes jitter handling, buffering, and packet loss concealment.
 
-use std::net::{IpAddr, SocketAddr, UdpSocket};
+use std::net::{SocketAddr, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -20,6 +20,7 @@ use super::audio_quality::{
     VoiceInputConditioner,
 };
 use super::codec::{self, CodecType};
+use super::device_open;
 use super::device_selection::{DeviceSelection, DeviceWatch};
 use super::jitter::{JitterBuffer, JitterConfig, JitterStats};
 use super::startup::RtpStartup;
@@ -103,8 +104,8 @@ impl Drop for RecoveryPlayoutRuntime {
 pub struct RtpSessionConfig {
     pub local_ip: String,
     pub remote_addr: Option<SocketAddr>,
-    /// Some for incoming calls, including auto-answer. Outgoing calls can
-    /// receive early audio while waiting for the first negotiated SDP.
+    /// Some for incoming calls, including auto-answer. Both directions
+    /// remain disabled until SIP applies negotiated media permissions.
     pub answer_audio: Option<AnswerAudioPreferences>,
     pub codec: CodecType,
     pub call_id: u32,
@@ -131,9 +132,9 @@ impl InitialAudioState {
         Self {
             muted: Arc::new(AtomicBool::new(preferences.microphone_muted)),
             output_muted: Arc::new(AtomicBool::new(preferences.speaker_muted)),
-            // Even a known or learned RTP destination cannot authorize TX.
+            // A known RTP destination alone cannot authorize media.
             tx_media_enabled: Arc::new(AtomicBool::new(false)),
-            rx_media_enabled: Arc::new(AtomicBool::new(answer_audio.is_none())),
+            rx_media_enabled: Arc::new(AtomicBool::new(false)),
         }
     }
 }
@@ -195,7 +196,9 @@ pub struct RtpSession {
     pub local_port: u16,
     remote_addr: Arc<RwLock<Option<SocketAddr>>>,
     codec: Arc<RwLock<CodecType>>,
-    running: Arc<AtomicBool>,
+    control: device_open::Control,
+    #[cfg(windows)]
+    timer_active: AtomicBool,
     muted: Arc<AtomicBool>,
     held: Arc<AtomicBool>,
     tx_media_enabled: Arc<AtomicBool>,
@@ -255,48 +258,33 @@ pub struct RtpSession {
     playout_reset_epoch: Arc<AtomicU64>,
     /// Times the remote RTP destination was refreshed from incoming media.
     remote_source_changes: Arc<AtomicU32>,
-    // Keep handles alive; dropping stops streams/threads
-    _send_thread: Option<std::thread::JoinHandle<()>>,
-    _recv_thread: Option<std::thread::JoinHandle<()>>,
-    capture_worker: Option<std::thread::JoinHandle<()>>,
-    _output_runtime_holder: Arc<parking_lot::Mutex<Option<OutputRuntime>>>,
-    output_watchdog: Option<std::thread::JoinHandle<()>>,
 }
 
 impl RtpSession {
     /// Start a new RTP session.  Must be called from an async (tokio) context.
     pub async fn start(config: RtpSessionConfig) -> Result<Arc<Self>, String> {
+        let session = device_open::open(move |attempt| Self::open(config, attempt)).await?;
+        // Accepting the devices enables the timer only. SIP authorizes
+        // early or connected media separately after validating SDP.
+        #[cfg(windows)]
+        if unsafe { windows_sys::Win32::Media::timeBeginPeriod(1) } == 0 {
+            session.timer_active.store(true, Ordering::Release);
+        }
+        info!("[RTP] Session started on port {}", session.local_port);
+        Ok(session)
+    }
+
+    fn open(
+        config: RtpSessionConfig,
+        attempt: &device_open::Attempt,
+    ) -> Result<(Arc<Self>, impl FnOnce()), String> {
         info!(
             "[RTP] Starting session for call {} codec={}",
             config.call_id,
             config.codec.name()
         );
 
-        // ── 1. Bind UDP socket ──────────────────────────────
-        let socket = bind_udp(&config.local_ip, config.port_min, config.port_max)?;
-        let local_port = socket
-            .local_addr()
-            .map_err(|e| format!("local_addr: {e}"))?
-            .port();
-
-        // Clone socket for recv thread (both threads share the same port)
-        let socket_recv = socket
-            .try_clone()
-            .map_err(|e| format!("socket clone: {e}"))?;
-
-        // Set timeouts for low latency
-        socket
-            .set_write_timeout(Some(Duration::from_millis(5)))
-            .map_err(|e| format!("set_write_timeout: {e}"))?;
-        socket_recv
-            .set_read_timeout(Some(Duration::from_millis(5)))
-            .map_err(|e| format!("set_read_timeout: {e}"))?;
-
-        let socket = Arc::new(socket);
-        let socket_recv = Arc::new(socket_recv);
-        info!("[RTP] Bound to port {local_port}");
-
-        let running = Arc::new(AtomicBool::new(true));
+        let running = Arc::clone(&attempt.running);
         let held = Arc::new(AtomicBool::new(false));
         let startup = Arc::new(RtpStartup::default());
         let InitialAudioState {
@@ -319,7 +307,7 @@ impl RtpSession {
         let initial_output_scale = output_scale_from_setting(config.volume_output);
         let output_scale_bits = Arc::new(AtomicU32::new(initial_output_scale.to_bits()));
 
-        // ── 2. Ring buffers ─────────────────────────────────
+        // ── 1. Ring buffers ─────────────────────────────────
         // mic_ring: capture callback → send thread
         // play_ring: recv thread → playback callback
         let mic_ring = HeapRb::<i16>::new(MIC_RING_CAPACITY_SAMPLES);
@@ -333,14 +321,16 @@ impl RtpSession {
         })));
         let recording: Arc<RwLock<Option<Arc<CallRecording>>>> = Arc::new(RwLock::new(None));
 
-        // ── 3. Audio streams ────────────────────────────────
+        // ── 2. Audio streams ────────────────────────────────
         let host = cpal::default_host();
         let telemetry = Arc::new(super::diagnostics::AudioTelemetry::default());
         let input_selection = DeviceSelection::new(config.input_device_id.clone());
         let output_selection = DeviceSelection::new(config.output_device_id.clone());
 
         // --- Input (microphone) ---
+        attempt.check()?;
         let input_device = find_device(&host, config.input_device_id.as_deref(), true)?;
+        attempt.check()?;
         let recovery_device_name = input_device
             .name()
             .map_err(|_| "Input device identity unavailable")?;
@@ -375,7 +365,9 @@ impl RtpSession {
         let tx_errors = Arc::new(AtomicU64::new(0));
         let remote_source_changes = Arc::new(AtomicU32::new(0));
 
+        attempt.check()?;
         let (input_stream_config, input_sample_format) = get_device_config(&input_device, true)?;
+        attempt.check()?;
         let input_device_rate = input_stream_config.sample_rate.0;
         let input_device_channels = input_stream_config.channels as usize;
         if input_device_rate == 0 || input_device_channels == 0 {
@@ -419,6 +411,7 @@ impl RtpSession {
             error_flag: Arc::clone(&input_stream_errored),
         };
         let input_stream_active = Arc::new(AtomicBool::new(true));
+        attempt.check()?;
         let input_stream = match input_sample_format {
             SampleFormat::F32 => build_capture_stream(
                 &input_device,
@@ -467,10 +460,13 @@ impl RtpSession {
         // Build the initial output stream and store it.
         let output_device_name;
         {
+            attempt.check()?;
             let device = find_device(&host, config.output_device_id.as_deref(), false)?;
+            attempt.check()?;
             output_device_name = device
                 .name()
                 .map_err(|_| "Output device identity unavailable")?;
+            attempt.check()?;
             let runtime = build_output_runtime(
                 &device,
                 OutputStreamShared {
@@ -489,9 +485,39 @@ impl RtpSession {
                     playout_enabled: Arc::new(AtomicBool::new(true)),
                     call_id: config.call_id,
                 },
+                Some(attempt),
             )?;
             *output_stream_holder.lock() = Some(runtime);
         }
+
+        // Driver calls cannot be interrupted safely. If one returns late,
+        // unwind these gated streams without binding a port or starting any
+        // transport or device recovery workers.
+        attempt.check()?;
+        input_stream
+            .play()
+            .map_err(|e| format!("play input: {e}"))?;
+        attempt.check()?;
+
+        // ── 3. Bind UDP socket ──────────────────────────────
+        let socket = bind_udp(attempt, &config.local_ip, config.port_min, config.port_max)?;
+        let local_port = socket
+            .local_addr()
+            .map_err(|e| format!("local_addr: {e}"))?
+            .port();
+        let socket_recv = socket
+            .try_clone()
+            .map_err(|e| format!("socket clone: {e}"))?;
+        socket
+            .set_write_timeout(Some(Duration::from_millis(5)))
+            .map_err(|e| format!("set_write_timeout: {e}"))?;
+        socket_recv
+            .set_read_timeout(Some(Duration::from_millis(5)))
+            .map_err(|e| format!("set_read_timeout: {e}"))?;
+        let socket = Arc::new(socket);
+        let socket_recv = Arc::new(socket_recv);
+        attempt.check()?;
+        info!("[RTP] Bound to port {local_port}");
 
         // One worker owns replacement after loss, explicit selection or a changed
         // default endpoint. The realtime callbacks never enumerate devices.
@@ -646,6 +672,7 @@ impl RtpSession {
                                         playout_enabled: Arc::clone(&playout_enabled),
                                         call_id,
                                     },
+                                    None,
                                 ) {
                                     Ok(runtime) => {
                                         if errored.load(Ordering::Acquire) {
@@ -684,7 +711,7 @@ impl RtpSession {
             match watchdog {
                 Ok(worker) => worker,
                 Err(e) => {
-                    cleanup_failed_start(
+                    cleanup_workers(
                         running.as_ref(),
                         None,
                         None,
@@ -698,8 +725,6 @@ impl RtpSession {
         };
 
         // ── 4. RTP send thread (dedicated OS thread) ────────
-        // Capture the tokio handle BEFORE spawning the OS thread
-        // (std::thread::spawn doesn't inherit the tokio runtime context)
         let send_thread = {
             let mic_cons = mic_consumer;
             let socket2 = Arc::clone(&socket);
@@ -757,7 +782,7 @@ impl RtpSession {
             match worker {
                 Ok(worker) => worker,
                 Err(e) => {
-                    cleanup_failed_start(
+                    cleanup_workers(
                         running.as_ref(),
                         None,
                         None,
@@ -822,7 +847,7 @@ impl RtpSession {
             match worker {
                 Ok(worker) => worker,
                 Err(e) => {
-                    cleanup_failed_start(
+                    cleanup_workers(
                         running.as_ref(),
                         None,
                         Some(send_thread),
@@ -834,19 +859,6 @@ impl RtpSession {
                 }
             }
         };
-
-        if let Err(e) = input_stream.play() {
-            drop(input_stream);
-            cleanup_failed_start(
-                running.as_ref(),
-                None,
-                Some(send_thread),
-                Some(recv_thread),
-                Some(output_watchdog),
-                output_stream_holder.as_ref(),
-            );
-            return Err(format!("play input: {e}"));
-        }
 
         let input_runtime = InputRuntime {
             active: input_stream_active,
@@ -890,7 +902,7 @@ impl RtpSession {
             match worker {
                 Ok(worker) => worker,
                 Err(e) => {
-                    cleanup_failed_start(
+                    cleanup_workers(
                         running.as_ref(),
                         None,
                         Some(send_thread),
@@ -902,12 +914,6 @@ impl RtpSession {
                 }
             }
         };
-
-        // ── 6. Windows timer resolution ─────────────────────
-        #[cfg(windows)]
-        unsafe {
-            windows_sys::Win32::Media::timeBeginPeriod(1);
-        }
 
         let session = Arc::new(Self {
             startup,
@@ -923,7 +929,9 @@ impl RtpSession {
             local_port,
             remote_addr,
             codec,
-            running,
+            control: attempt.control(),
+            #[cfg(windows)]
+            timer_active: AtomicBool::new(false),
             muted,
             held,
             tx_media_enabled,
@@ -957,15 +965,21 @@ impl RtpSession {
             output_underruns,
             playout_reset_epoch,
             remote_source_changes,
-            _send_thread: Some(send_thread),
-            _recv_thread: Some(recv_thread),
-            capture_worker: Some(capture_worker),
-            _output_runtime_holder: output_stream_holder,
-            output_watchdog: Some(output_watchdog),
         });
 
-        info!("[RTP] Session started on port {local_port}");
-        Ok(session)
+        // These handles stay on the opening thread. A blocked driver can
+        // occupy one cleanup slot, but cannot stall a SIP command or timer.
+        let cleanup = move || {
+            cleanup_workers(
+                &running,
+                Some(capture_worker),
+                Some(send_thread),
+                Some(recv_thread),
+                Some(output_watchdog),
+                &output_stream_holder,
+            );
+        };
+        Ok((session, cleanup))
     }
 
     pub fn local_port(&self) -> u16 {
@@ -1022,7 +1036,7 @@ impl RtpSession {
     /// report boundary. Both directions were closed before workers started.
     /// Resetting after opening would discard the first newly admitted audio.
     pub(crate) fn activate_incoming_media(&self, tx_enabled: bool, rx_enabled: bool) {
-        if self.config.answer_audio.is_none() || !self.running.load(Ordering::Acquire) {
+        if self.config.answer_audio.is_none() || !self.control.is_running() {
             return;
         }
         update_media_permission_atomics(
@@ -1189,11 +1203,13 @@ impl RtpSession {
     }
 
     pub fn stop(&self) {
-        if self.running.swap(false, Ordering::SeqCst) {
+        if self.control.stop() {
             info!("[RTP] Stopping session on port {}", self.local_port);
             #[cfg(windows)]
-            unsafe {
-                windows_sys::Win32::Media::timeEndPeriod(1);
+            if self.timer_active.swap(false, Ordering::AcqRel) {
+                unsafe {
+                    windows_sys::Win32::Media::timeEndPeriod(1);
+                }
             }
         }
     }
@@ -1202,24 +1218,10 @@ impl RtpSession {
 impl Drop for RtpSession {
     fn drop(&mut self) {
         self.stop();
-        if let Some(capture_worker) = self.capture_worker.take() {
-            let _ = capture_worker.join();
-        }
-        if let Some(send_thread) = self._send_thread.take() {
-            let _ = send_thread.join();
-        }
-        if let Some(recv_thread) = self._recv_thread.take() {
-            let _ = recv_thread.join();
-        }
-        if let Some(watchdog) = self.output_watchdog.take() {
-            let _ = watchdog.join();
-        }
-        let output_runtime = self._output_runtime_holder.lock().take();
-        drop(output_runtime);
     }
 }
 
-fn cleanup_failed_start(
+fn cleanup_workers(
     running: &AtomicBool,
     capture_worker: Option<std::thread::JoinHandle<()>>,
     send_thread: Option<std::thread::JoinHandle<()>>,
@@ -1228,9 +1230,6 @@ fn cleanup_failed_start(
     output_runtime_holder: &parking_lot::Mutex<Option<OutputRuntime>>,
 ) {
     running.store(false, Ordering::Release);
-    if let Some(worker) = capture_worker {
-        let _ = worker.join();
-    }
     if let Some(worker) = send_thread {
         let _ = worker.join();
     }
@@ -1242,6 +1241,9 @@ fn cleanup_failed_start(
     }
     let output_runtime = output_runtime_holder.lock().take();
     drop(output_runtime);
+    if let Some(worker) = capture_worker {
+        let _ = worker.join();
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -2244,6 +2246,12 @@ fn rtp_recv_thread(
                 // returned, before parsing and decoding add local work.
                 let arrival_clock_ticks =
                     duration_to_rtp_audio_clock_ticks(receive_clock_origin.elapsed());
+                // Never learn an IP from RTP. Even a private address may only
+                // be replaced by signaling, not by a sequence of datagrams.
+                let current_remote = *remote_addr.read();
+                if !is_allowed_rtp_source(current_remote, src) {
+                    continue;
+                }
                 let Some(packet) = parse_rtp_packet(&buf[..len]) else {
                     continue;
                 };
@@ -2266,19 +2274,16 @@ fn rtp_recv_thread(
                     }
                 }
 
-                let current_remote = *remote_addr.read();
                 let source_is_current = current_remote == Some(src);
                 if source_is_current {
                     source_probation.clear();
-                } else if !should_update_remote_rtp_source(current_remote, src)
-                    || !source_probation.observe(
-                        src,
-                        packet.sequence,
-                        packet.timestamp,
-                        packet.ssrc,
-                        arrival_clock_ticks,
-                    )
-                {
+                } else if !source_probation.observe(
+                    src,
+                    packet.sequence,
+                    packet.timestamp,
+                    packet.ssrc,
+                    arrival_clock_ticks,
+                ) {
                     continue;
                 }
 
@@ -2295,10 +2300,15 @@ fn rtp_recv_thread(
                 // only when the jitter layer also accepts that stream packet.
                 let packet_accepted = {
                     let mut jb = jitter_buffer.lock();
-                    if !running.load(Ordering::Acquire)
+                    // A re-INVITE can change the endpoint during decoding.
+                    // Keep it stable until the jitter admission completes.
+                    let endpoint = remote_addr.read();
+                    if *endpoint != current_remote
+                        || !running.load(Ordering::Acquire)
                         || held.load(Ordering::Acquire)
                         || !rx_media_enabled.load(Ordering::Acquire)
                     {
+                        source_probation.clear();
                         continue;
                     }
                     let accepted_before = jb.stats().packets_accepted;
@@ -2327,7 +2337,12 @@ fn rtp_recv_thread(
                 }
 
                 if !source_is_current && packet_accepted {
-                    maybe_update_remote_rtp_source(&remote_addr, &remote_source_changes, src);
+                    maybe_update_remote_rtp_source(
+                        &remote_addr,
+                        &remote_source_changes,
+                        current_remote,
+                        src,
+                    );
                     source_probation.clear();
                 }
             }
@@ -2527,10 +2542,11 @@ impl RemoteSourceProbation {
 fn maybe_update_remote_rtp_source(
     remote_addr: &RwLock<Option<SocketAddr>>,
     remote_source_changes: &AtomicU32,
+    expected: Option<SocketAddr>,
     src: SocketAddr,
 ) {
     let mut current = remote_addr.write();
-    if !should_update_remote_rtp_source(*current, src) {
+    if *current != expected || *current == Some(src) || !is_allowed_rtp_source(*current, src) {
         return;
     }
 
@@ -2539,29 +2555,8 @@ fn maybe_update_remote_rtp_source(
     debug!("[RTP] Remote RTP source refreshed from incoming media");
 }
 
-fn should_update_remote_rtp_source(current: Option<SocketAddr>, src: SocketAddr) -> bool {
-    match current {
-        None => true,
-        Some(addr) if addr == src => false,
-        Some(addr) if addr.ip() == src.ip() => true,
-        Some(addr) => {
-            is_likely_unroutable_media_ip(addr.ip()) && !is_likely_unroutable_media_ip(src.ip())
-        }
-    }
-}
-
-fn is_likely_unroutable_media_ip(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v4) => {
-            v4.is_private() || v4.is_link_local() || v4.is_loopback() || v4.is_unspecified()
-        }
-        IpAddr::V6(v6) => {
-            let first = v6.segments()[0];
-            let unique_local = (first & 0xfe00) == 0xfc00;
-            let link_local = (first & 0xffc0) == 0xfe80;
-            unique_local || link_local || v6.is_loopback() || v6.is_unspecified()
-        }
-    }
+fn is_allowed_rtp_source(current: Option<SocketAddr>, src: SocketAddr) -> bool {
+    current.is_some_and(|addr| addr.port() != 0 && src.port() != 0 && addr.ip() == src.ip())
 }
 
 fn normalize_volume_setting(value: f32) -> f32 {
@@ -2598,7 +2593,12 @@ fn input_gain_from_settings(volume_input: f32, mic_amplification: bool) -> f32 {
     input_gain_multiplier(volume_input, mic_amplification) * 32767.0
 }
 
-fn bind_udp(_local_ip: &str, port_min: u16, port_max: u16) -> Result<UdpSocket, String> {
+fn bind_udp(
+    attempt: &device_open::Attempt,
+    _local_ip: &str,
+    port_min: u16,
+    port_max: u16,
+) -> Result<UdpSocket, String> {
     // When both ports are 0, use an OS-assigned ephemeral port.
     if port_min == 0 && port_max == 0 {
         match UdpSocket::bind("0.0.0.0:0") {
@@ -2616,6 +2616,7 @@ fn bind_udp(_local_ip: &str, port_min: u16, port_max: u16) -> Result<UdpSocket, 
 
     // Always bind to 0.0.0.0 for proper NAT traversal
     for port in effective_min..=effective_max {
+        attempt.check()?;
         let addr = format!("0.0.0.0:{port}");
         match UdpSocket::bind(&addr) {
             Ok(socket) => {
@@ -2875,8 +2876,21 @@ fn adjusted_playout_sample_count(nominal: usize, adjustment: i8) -> usize {
 fn build_output_runtime(
     device: &cpal::Device,
     shared: OutputStreamShared,
+    initial_open: Option<&device_open::Attempt>,
 ) -> Result<OutputRuntime, String> {
+    let running = Arc::clone(&shared.running);
+    let check_active = || {
+        if let Some(attempt) = initial_open {
+            return attempt.check();
+        }
+        if !running.load(Ordering::Acquire) {
+            return Err("Audio setup cancelled".into());
+        }
+        Ok(())
+    };
+    check_active()?;
     let (stream_config, sample_format) = get_device_config(device, false)?;
+    check_active()?;
     let device_rate = stream_config.sample_rate.0;
     let device_channels = stream_config.channels as usize;
     if device_rate == 0 || device_channels == 0 {
@@ -2937,6 +2951,7 @@ fn build_output_runtime(
         other => return Err(format!("Unsupported output sample format: {other:?}")),
     }?;
 
+    check_active()?;
     let worker_stop_thread = Arc::clone(&worker_stop);
     let worker = std::thread::Builder::new()
         .name(format!("rtp-playout-{}", shared.call_id))
@@ -2951,10 +2966,12 @@ fn build_output_runtime(
         })
         .map_err(|e| format!("spawn playout worker: {e}"))?;
 
-    if let Err(error) = stream.play() {
+    if let Err(error) =
+        check_active().and_then(|()| stream.play().map_err(|e| format!("play output: {e}")))
+    {
         worker_stop.store(true, Ordering::Release);
         let _ = worker.join();
-        return Err(format!("play output: {error}"));
+        return Err(error);
     }
 
     Ok(OutputRuntime {
@@ -3328,8 +3345,15 @@ impl Drop for InputRuntime {
 }
 
 fn reopen_input_runtime(name: &str, shared: InputStreamShared) -> Result<InputRuntime, String> {
+    let running = Arc::clone(&shared.running);
     let device = find_named_device(&cpal::default_host(), name, true)?;
+    if !running.load(Ordering::Acquire) {
+        return Err("Audio setup cancelled".into());
+    }
     let (config, format) = get_device_config(&device, true)?;
+    if !running.load(Ordering::Acquire) {
+        return Err("Audio setup cancelled".into());
+    }
     let device_rate = config.sample_rate.0;
     let channels = config.channels as usize;
     if device_rate == 0 || channels == 0 {
@@ -3368,6 +3392,9 @@ fn reopen_input_runtime(name: &str, shared: InputStreamShared) -> Result<InputRu
         _ => return Err("Unsupported microphone sample format".into()),
     }
     .map_err(|_| "Could not rebuild microphone stream")?;
+    if !running.load(Ordering::Acquire) {
+        return Err("Audio setup cancelled".into());
+    }
     stream
         .play()
         .map_err(|_| "Could not start microphone stream")?;
@@ -3601,7 +3628,7 @@ mod tests {
     }
 
     #[test]
-    fn startup_closes_capture_until_sdp_and_respects_answer_audio() {
+    fn startup_closes_both_directions_until_sdp_and_respects_answer_audio() {
         let capture = |state: &InitialAudioState| {
             run_input_callback_with_gates(
                 &[0.5f32; 8],
@@ -3613,16 +3640,34 @@ mod tests {
             )
         };
         let outgoing = InitialAudioState::new(None);
+        assert!(!outgoing.rx_media_enabled.load(Ordering::Acquire));
+        assert!(!outgoing.tx_media_enabled.load(Ordering::Acquire));
+        assert!(capture(&outgoing).samples.is_empty());
+        // A validated provisional answer can enable receive-only early media.
+        update_media_permission_atomics(
+            &outgoing.tx_media_enabled,
+            &outgoing.rx_media_enabled,
+            false,
+            true,
+        );
         assert!(outgoing.rx_media_enabled.load(Ordering::Acquire));
         assert!(!outgoing.tx_media_enabled.load(Ordering::Acquire));
         assert!(capture(&outgoing).samples.is_empty());
+        update_media_permission_atomics(
+            &outgoing.tx_media_enabled,
+            &outgoing.rx_media_enabled,
+            true,
+            true,
+        );
+        assert!(!capture(&outgoing).samples.is_empty());
 
         for (tx, rx) in [(true, true), (false, true), (true, false), (false, false)] {
             for microphone_muted in [false, true] {
-                let state = InitialAudioState::new(Some(AnswerAudioPreferences {
+                let preferences = Some(AnswerAudioPreferences {
                     microphone_muted,
                     speaker_muted: !microphone_muted,
-                }));
+                });
+                let state = InitialAudioState::new(preferences);
                 assert!(!state.tx_media_enabled.load(Ordering::Acquire));
                 assert!(!state.rx_media_enabled.load(Ordering::Acquire));
                 assert_eq!(
@@ -4319,28 +4364,57 @@ mod tests {
     }
 
     #[test]
-    fn remote_source_update_prefers_actual_media_source_safely() {
+    fn rtp_source_requires_a_negotiated_ip_even_for_private_endpoints() {
         let advertised_private: SocketAddr = "10.0.0.25:4000".parse().unwrap();
         let actual_public: SocketAddr = "198.51.100.10:62000".parse().unwrap();
         let unrelated_public: SocketAddr = "203.0.113.10:62000".parse().unwrap();
         let same_host_new_port: SocketAddr = "198.51.100.10:62002".parse().unwrap();
 
-        assert!(should_update_remote_rtp_source(
+        assert!(!is_allowed_rtp_source(None, actual_public));
+        assert!(!is_allowed_rtp_source(
             Some(advertised_private),
             actual_public
         ));
-        assert!(should_update_remote_rtp_source(
-            Some(actual_public),
-            same_host_new_port
-        ));
-        assert!(!should_update_remote_rtp_source(
-            Some(actual_public),
-            actual_public
-        ));
-        assert!(!should_update_remote_rtp_source(
+        assert!(!is_allowed_rtp_source(
             Some(actual_public),
             unrelated_public
         ));
+        assert!(is_allowed_rtp_source(Some(actual_public), actual_public));
+        assert!(is_allowed_rtp_source(
+            Some(actual_public),
+            same_host_new_port
+        ));
+        assert!(!is_allowed_rtp_source(
+            Some("[fd00::1]:4000".parse().unwrap()),
+            "[2001:db8::2]:4000".parse().unwrap()
+        ));
+        assert!(!is_allowed_rtp_source(
+            Some(actual_public),
+            "198.51.100.10:0".parse().unwrap()
+        ));
+    }
+
+    #[test]
+    fn rtp_port_learning_cannot_override_a_new_sdp_destination() {
+        let original: SocketAddr = "10.0.0.25:4000".parse().unwrap();
+        let learned: SocketAddr = "10.0.0.25:4100".parse().unwrap();
+        let renegotiated: SocketAddr = "10.0.0.25:4200".parse().unwrap();
+        let other: SocketAddr = "198.51.100.10:62000".parse().unwrap();
+        let remote = RwLock::new(None);
+        let changes = AtomicU32::new(0);
+        maybe_update_remote_rtp_source(&remote, &changes, None, other);
+        assert_eq!(*remote.read(), None);
+        *remote.write() = Some(original);
+        maybe_update_remote_rtp_source(&remote, &changes, Some(original), other);
+        maybe_update_remote_rtp_source(&remote, &changes, Some(original), original);
+        assert_eq!(*remote.read(), Some(original));
+        *remote.write() = Some(renegotiated);
+        maybe_update_remote_rtp_source(&remote, &changes, Some(original), learned);
+        assert_eq!(*remote.read(), Some(renegotiated));
+        assert_eq!(changes.load(Ordering::Relaxed), 0);
+        maybe_update_remote_rtp_source(&remote, &changes, Some(renegotiated), learned);
+        assert_eq!(*remote.read(), Some(learned));
+        assert_eq!(changes.load(Ordering::Relaxed), 1);
     }
 
     #[test]

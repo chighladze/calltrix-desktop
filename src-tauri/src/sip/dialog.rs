@@ -9,7 +9,7 @@ use super::parsing::{
     extract_uri_from_contact,
 };
 use super::transaction::{build_stateless_response, generate_branch};
-use super::types::{claim_confirmed_dialog_termination, CachedInviteResponse, SipCall};
+use super::types::{claim_confirmed_dialog_termination, SipCall};
 use super::SipEngine;
 
 #[derive(Debug)]
@@ -130,7 +130,7 @@ fn parse_dialog_request<'a>(
 }
 
 impl SipEngine {
-    pub(super) fn observe_initial_answer_ack(&self, msg: &str, src: SocketAddr) {
+    pub(super) fn observe_invite_ack(&self, msg: &str, src: SocketAddr) {
         let Ok(request) = parse_dialog_request(msg, "ACK") else {
             return;
         };
@@ -140,17 +140,30 @@ impl SipEngine {
             return;
         }
         if let Some(call) = self.calls.write().values_mut().find(|call| {
-            call.direction == CallDirection::Incoming
-                && matches!(call.state, CallState::Connected | CallState::OnHold)
-                && call.call_id_header == request.call_id
+            call.call_id_header == request.call_id
                 && call.remote_tag == remote_tag
                 && call.local_tag == local_tag
-                && call.incoming_invite_cseq == request.cseq
-                && call
-                    .remote_addr
-                    .is_some_and(|remote| remote.ip() == src.ip())
+                && call.pending_answer.as_ref().is_some_and(|answer| {
+                    answer.cseq == request.cseq
+                        && answer.destination.ip() == src.ip()
+                        && (!answer.rejected
+                            || call.incoming_invite_branch.as_ref() == Some(&request.via_branch))
+                })
         }) {
-            call.report.acknowledge(std::time::Instant::now());
+            let Some(answer) = call.pending_answer.take() else {
+                return;
+            };
+            if answer.rejected {
+                return;
+            }
+            if call.direction == CallDirection::Incoming
+                && call.incoming_invite_cseq == request.cseq
+            {
+                call.report.acknowledge(std::time::Instant::now());
+            }
+            if answer.bye_requested {
+                self.send_bye_for_confirmed_dialog(call, answer.destination);
+            }
         }
     }
 
@@ -188,7 +201,7 @@ impl SipEngine {
         let ok_response = build_stateless_response(msg, 200, "OK");
 
         enum ByeOutcome {
-            Terminated(u32),
+            Terminated(u32, super::call_report::EndedCallMedia),
             Retransmission,
             NoDialog,
         }
@@ -209,6 +222,18 @@ impl SipEngine {
             };
 
             if call.state == CallState::Disconnected
+                && parsed.cseq > call.remote_invite_cseq
+                && call
+                    .pending_answer
+                    .as_ref()
+                    .is_some_and(|answer| answer.bye_requested)
+            {
+                // A remote BYE crossed a local hangup while we were waiting
+                // for ACK. Reply, but never send a second BYE or event.
+                call.pending_answer = None;
+                call.last_remote_bye_cseq = Some(parsed.cseq);
+                ByeOutcome::Retransmission
+            } else if call.state == CallState::Disconnected
                 && call.last_remote_bye_cseq == Some(parsed.cseq)
             {
                 ByeOutcome::Retransmission
@@ -220,19 +245,20 @@ impl SipEngine {
                 call.remote_invite_cseq = parsed.cseq;
                 call.last_remote_bye_cseq = Some(parsed.cseq);
                 call.setup_deadline = None;
-                call.disconnect(CallEndReason::RemoteBye, None);
+                let media = call.detach_ended_media(CallEndReason::RemoteBye, None);
                 call.terminal_retention_until =
                     Some(std::time::Instant::now() + std::time::Duration::from_secs(64));
-                ByeOutcome::Terminated(*call_id)
+                ByeOutcome::Terminated(*call_id, media)
             }
         };
 
         match outcome {
-            ByeOutcome::Terminated(call_id) => {
+            ByeOutcome::Terminated(call_id, media) => {
                 if let Some(response) = ok_response {
                     let _ = socket.try_send_to(response.as_bytes(), src);
                 }
                 self.emit_call_state(call_id, "disconnected");
+                media.stop();
                 info!("[SIP] Call {call_id} ended by remote BYE");
             }
             ByeOutcome::Retransmission => {
@@ -264,7 +290,7 @@ impl SipEngine {
             }
         };
         let from_tag = extract_tag_from_to(parsed.from);
-        if from_tag.is_empty() || !extract_tag_from_to(parsed.to).is_empty() {
+        if from_tag.is_empty() || !matches!(super::parsing::validated_tag(parsed.to), Ok(None)) {
             if let Some(response) = build_stateless_response(msg, 400, "Bad Request") {
                 let _ = socket.try_send_to(response.as_bytes(), src);
             }
@@ -332,10 +358,11 @@ impl SipEngine {
                         call.disconnect(CallEndReason::RemoteCancel, None);
                         call.terminal_retention_until =
                             Some(std::time::Instant::now() + std::time::Duration::from_secs(64));
-                        call.last_incoming_invite_response = Some(CachedInviteResponse {
-                            cseq: call.incoming_invite_cseq,
-                            response: invite_487.clone(),
-                        });
+                        call.cache_initial_rejection(
+                            invite_487.clone(),
+                            invite_destination,
+                            std::time::Instant::now(),
+                        );
                         CancelResult::Terminated {
                             call_id: *call_id,
                             cancel_ok,
@@ -374,6 +401,15 @@ impl SipEngine {
 
     pub(super) fn send_bye_for_confirmed_dialog(&self, call: &mut SipCall, dest: SocketAddr) {
         let Some(socket) = &self.socket else { return };
+        if let Some(answer) = &mut call.pending_answer {
+            // RFC 3261 section 15. A callee cannot send BYE before the
+            // initial ACK arrives or the server transaction times out.
+            if call.direction == CallDirection::Incoming && answer.cseq == call.incoming_invite_cseq
+            {
+                answer.bye_requested = true;
+                return;
+            }
+        }
         let request_uri = call
             .remote_contact
             .as_deref()
@@ -390,8 +426,10 @@ impl SipEngine {
         let port = self.local_port();
         let branch = generate_branch();
 
-        call.local_cseq += 1;
-        let cseq = call.local_cseq;
+        let Some(cseq) = call.local_cseq.checked_add(1) else {
+            return;
+        };
+        call.local_cseq = cseq;
 
         let request_uri = routing.request_uri;
         let route_headers = routing.route_headers;
@@ -437,8 +475,7 @@ impl SipEngine {
         debug!("[SIP] Sent BYE for confirmed dialog");
     }
 
-    pub(super) fn send_ack_for_cseq(&self, call: &SipCall, dest: SocketAddr, invite_cseq: u32) {
-        let Some(socket) = &self.socket else { return };
+    pub(super) fn build_dialog_ack(&self, call: &SipCall, invite_cseq: u32) -> Option<String> {
         let ip = self.contact_ip();
         let port = self.local_port();
         let branch = generate_branch();
@@ -448,10 +485,8 @@ impl SipEngine {
             .as_deref()
             .and_then(extract_uri_from_contact)
             .unwrap_or_else(|| call.remote_uri.clone());
-        let Ok(routing) = super::transfer::dialog_request_routing(&request_uri, &call.route_set)
-        else {
-            return;
-        };
+        let routing =
+            super::transfer::dialog_request_routing(&request_uri, &call.route_set).ok()?;
         let request_uri = routing.request_uri;
         let route_headers = routing.route_headers;
 
@@ -480,8 +515,7 @@ impl SipEngine {
             rport = self.via_rport_param(),
         );
 
-        let _ = socket.try_send_to(ack.as_bytes(), dest);
-        debug!("[SIP] Sent ACK");
+        Some(ack)
     }
 }
 
@@ -682,13 +716,14 @@ pub(super) mod tests {
         for valid_ack in [None, Some(ack.as_str()), Some(no_length.as_str())] {
             let (engine, peer) = offline_dialog(CallState::OnHold).await;
             let peer_addr = peer.local_addr().unwrap();
-            engine
-                .calls
-                .write()
-                .get_mut(&1)
-                .unwrap()
-                .report
-                .initial_answer_sent(Instant::now());
+            {
+                let mut calls = engine.calls.write();
+                let call = calls.get_mut(&1).unwrap();
+                let sent = Instant::now();
+                call.report.initial_answer_sent(sent);
+                call.pending_answer =
+                    Some(crate::sip::answer::PendingAnswer::new(sent, 42, peer_addr));
+            }
             for invalid in [
                 ack.replace("dialog-call-id", "another-call"),
                 ack.replace("tag=local-tag", "tag=wrong"),
@@ -699,12 +734,12 @@ pub(super) mod tests {
                 ack.replace("Content-Length: 0", "l: invalid"),
                 format!("{no_length}x"),
             ] {
-                engine.observe_initial_answer_ack(&invalid, peer_addr);
+                engine.observe_invite_ack(&invalid, peer_addr);
             }
-            engine.observe_initial_answer_ack(&ack, "192.0.2.99:5060".parse().unwrap());
+            engine.observe_invite_ack(&ack, "192.0.2.99:5060".parse().unwrap());
             if let Some(valid) = valid_ack {
-                engine.observe_initial_answer_ack(valid, peer_addr);
-                engine.observe_initial_answer_ack(valid, peer_addr);
+                engine.observe_invite_ack(valid, peer_addr);
+                engine.observe_invite_ack(valid, peer_addr);
             }
             assert!(engine.get_completed_call_history(1).is_none());
             engine.hangup_call(1).unwrap();
@@ -718,7 +753,7 @@ pub(super) mod tests {
                     AnswerAckStatus::Unconfirmed
                 }
             );
-            engine.observe_initial_answer_ack(&ack, peer_addr);
+            engine.observe_invite_ack(&ack, peer_addr);
             engine.handle_incoming_bye(&request("BYE", "", ""), peer_addr);
             assert_eq!(engine.get_completed_call_history(1).unwrap().1, evidence);
             // The event owns its snapshot even if a new call reclaims this dialog.

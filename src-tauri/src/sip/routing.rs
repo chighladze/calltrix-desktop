@@ -53,18 +53,25 @@ impl SipEngine {
             let recv_result =
                 tokio::time::timeout(Duration::from_millis(100), socket.recv_from(&mut buf)).await;
 
+            // Check deadlines before accepting late responses after sleep.
+            let now = Instant::now();
+            self.service_call_setups(now);
+            self.service_pending_answers(now);
+            self.service_hold_transactions(now);
+            self.service_termination_transactions(now);
+            self.expire_message_transactions();
+
             match recv_result {
                 Ok(Ok((len, src))) => {
-                    if len <= 4 {
-                        continue;
-                    }
+                    // Even a continuous stream of keep-alives or discarded
+                    // packets must leave the transaction timers running.
                     if len > MAX_SIP_DATAGRAM_BYTES {
                         warn!("[SIP] Dropped oversized SIP datagram");
-                        continue;
-                    }
-                    if let Ok(msg) = std::str::from_utf8(&buf[..len]) {
-                        debug!("[SIP] Received SIP datagram ({} bytes)", len);
-                        self.handle_sip_message(msg, src);
+                    } else if len > 4 {
+                        if let Ok(msg) = std::str::from_utf8(&buf[..len]) {
+                            debug!("[SIP] Received SIP datagram ({} bytes)", len);
+                            self.handle_sip_message(msg, src);
+                        }
                     }
                 }
                 Ok(Err(e)) => {
@@ -75,11 +82,6 @@ impl SipEngine {
                 }
                 Err(_) => {}
             }
-
-            self.expire_call_setups();
-            self.service_hold_transactions(Instant::now());
-            self.service_termination_transactions(Instant::now());
-            self.expire_message_transactions();
 
             let keep_alive_targets = due_registration_keep_alive_targets(
                 &mut self.registered_accounts.write(),
@@ -119,7 +121,7 @@ impl SipEngine {
                 .map(|s| s.split_whitespace().last().unwrap_or("").to_string())
                 .unwrap_or_default();
 
-            debug!("[SIP] Response {status} for {cseq_method}");
+            debug!("[SIP] Response {status}");
 
             match cseq_method.as_str() {
                 "REGISTER" => self.handle_register_response(msg, status, src),
@@ -132,14 +134,14 @@ impl SipEngine {
                 "INFO" => debug!("[SIP] INFO response {status}"),
                 "REFER" => self.handle_refer_response(msg, status, src),
                 "MESSAGE" => self.handle_message_response(msg, status, src),
-                _ => debug!("[SIP] Unhandled response for {cseq_method}"),
+                _ => debug!("[SIP] Unhandled response method"),
             }
         } else if first_line.starts_with("INVITE ") {
             self.handle_incoming_invite_or_reinvite(msg, src);
         } else if first_line.starts_with("BYE ") {
             self.handle_incoming_bye(msg, src);
         } else if first_line.starts_with("ACK ") {
-            self.observe_initial_answer_ack(msg, src);
+            self.observe_invite_ack(msg, src);
         } else if first_line.starts_with("CANCEL ") {
             self.handle_incoming_cancel(msg, src);
         } else if first_line.starts_with("OPTIONS ") {

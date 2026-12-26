@@ -1,5 +1,7 @@
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+#[cfg(test)]
+use std::time::Duration;
+use std::time::Instant;
 
 use crate::call_history::HistoryHandoff;
 use crate::models::{
@@ -15,7 +17,7 @@ use super::sdp::LocalMediaPermissions;
 use super::types::SipCall;
 use super::SipEngine;
 
-const INITIAL_ANSWER_ACK_WINDOW: Duration = Duration::from_secs(32);
+use super::answer::ACK_WINDOW as INITIAL_ANSWER_ACK_WINDOW;
 
 enum InitialAnswerAck {
     NotSent,
@@ -47,7 +49,7 @@ struct CallEnd {
 
 pub(super) struct EndedCallMedia {
     recording: Option<Arc<CallRecording>>,
-    audio: Option<Arc<RtpSession>>,
+    _audio: Option<Arc<RtpSession>>,
     video: Option<Arc<VideoRtpSession>>,
 }
 
@@ -55,9 +57,6 @@ impl EndedCallMedia {
     pub(super) fn stop(self) {
         if let Some(recording) = self.recording {
             recording.stop();
-        }
-        if let Some(audio) = self.audio {
-            audio.stop();
         }
         if let Some(video) = self.video {
             video.stop();
@@ -175,8 +174,8 @@ impl SipCall {
             .then_some(handoff)
     }
 
-    // Outgoing calls allocate RTP before INVITE. Packets can be accepted
-    // before the first SDP response; an unused socket alone measures nothing.
+    // Allocation alone does not establish media. Preserve prior observations
+    // if an early negotiation is cleared by an authentication retry.
     fn report_media_snapshot(&self) -> Option<RtpQualitySnapshot> {
         let snapshot = self.rtp_session.as_ref()?.quality_snapshot();
         observed_media(self.negotiated_remote_rtp_addr.is_some(), snapshot)
@@ -232,9 +231,30 @@ impl SipCall {
         reason: CallEndReason,
         sip_status: Option<u16>,
     ) -> EndedCallMedia {
+        self.detach_ended_media_at(reason, sip_status, Instant::now())
+    }
+
+    pub(super) fn detach_ended_media_at(
+        &mut self,
+        reason: CallEndReason,
+        sip_status: Option<u16>,
+        now: Instant,
+    ) -> EndedCallMedia {
+        // Keep the INVITE identity for late final responses, never the
+        // outbound packet (which may carry credentials) after teardown.
+        if let Some(operation) = self.local_invite.as_mut() {
+            operation.calling = None;
+        }
+        self.answer_cancel = None;
+        if !self
+            .pending_answer
+            .as_ref()
+            .is_some_and(|answer| answer.bye_requested || answer.rejected)
+        {
+            self.pending_answer = None;
+        }
         if self.report.end.is_none() {
             let snapshot = self.report_media_snapshot();
-            let now = Instant::now();
             let startup = self
                 .rtp_session
                 .as_ref()
@@ -242,10 +262,15 @@ impl SipCall {
             self.report
                 .finish(now, reason, sip_status, snapshot, startup);
         }
+        // Revoke capture before publishing the terminal state. Native driver
+        // cleanup belongs to the RTP supervisor and never joins here.
+        if let Some(audio) = &self.rtp_session {
+            audio.stop();
+        }
         self.state = CallState::Disconnected;
         EndedCallMedia {
             recording: self.recording.take(),
-            audio: self.rtp_session.take(),
+            _audio: self.rtp_session.take(),
             video: self.video_rtp_session.take(),
         }
     }
@@ -306,7 +331,13 @@ mod tests {
             call.started_at = Some("2026-01-01T01:00:00Z".into());
             call.connected_at = None;
             call.report.record_answer(CallActionSource::IncomingWindow);
-            call.report.initial_answer_sent(Instant::now());
+            let sent = Instant::now();
+            call.report.initial_answer_sent(sent);
+            call.pending_answer = Some(crate::sip::answer::PendingAnswer::new(
+                sent,
+                42,
+                peer.local_addr().unwrap(),
+            ));
             call.mark_connected(
                 crate::sip::sdp::local_media_permissions_for_remote_direction("sendrecv").unwrap(),
                 |_| {},
@@ -322,7 +353,7 @@ mod tests {
         let input = writer.start_intake(|_| None, |_| {});
 
         let peer_addr = peer.local_addr().unwrap();
-        engine.observe_initial_answer_ack(&request("ACK", "", ""), peer_addr);
+        engine.observe_invite_ack(&request("ACK", "", ""), peer_addr);
         engine.handle_incoming_bye(&request("BYE", "", ""), peer_addr);
         let event = engine.event_rx().lock().await.try_recv().unwrap();
         let SipEvent::CallState {
@@ -500,7 +531,7 @@ mod tests {
         call.state = CallState::Ringing;
         call.setup_deadline = Some(now);
         engine.calls.write().insert(1, call);
-        engine.expire_call_setups();
+        engine.service_call_setups(now);
         let (history, evidence, _) = engine.get_completed_call_history(1).unwrap();
         assert_eq!(history.duration_secs, 0);
         assert_eq!(evidence.end_reason, CallEndReason::SetupTimeout);

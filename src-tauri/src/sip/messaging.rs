@@ -14,7 +14,7 @@ use super::inbound::InboundRequestDecision;
 use super::logging::mask_phone;
 use super::parsing::{
     extract_display_name, extract_header, extract_param, extract_single_header,
-    extract_uri_from_header, extract_user_from_uri_str,
+    extract_uri_from_header,
 };
 use super::state::try_send_sip_event;
 use super::transaction::{build_stateless_response, generate_branch, generate_tag};
@@ -106,10 +106,11 @@ impl IncomingMessageError {
     }
 }
 
-fn parse_incoming_message(
-    msg: &str,
+fn parse_incoming_message<'a>(
+    account_id: &str,
+    msg: &'a str,
     source: SocketAddr,
-) -> Result<ParsedIncomingMessage<'_>, IncomingMessageError> {
+) -> Result<ParsedIncomingMessage<'a>, IncomingMessageError> {
     let mut request_line = msg
         .lines()
         .next()
@@ -225,6 +226,7 @@ fn parse_incoming_message(
         from,
         content,
         transaction_key: InboundMessageTransactionKey {
+            account_id: account_id.to_owned(),
             source_ip: source.ip(),
             via_branch,
             call_id: call_id.to_string(),
@@ -234,16 +236,52 @@ fn parse_incoming_message(
     })
 }
 
+// A reply uses the account domain. Never substitute it for a different
+// sender domain or normalize one SIP user into another.
+fn local_message_sender(from: &str, domain: &str) -> Option<String> {
+    let uri = extract_uri_from_header(from)?;
+    if !uri.get(..4)?.eq_ignore_ascii_case("sip:") {
+        return None;
+    }
+    let (user, host) = uri[4..].split_once('@')?;
+    let host = host.split(';').next()?;
+    let hostname = match host.split_once(':') {
+        Some((hostname, port)) if port.parse::<u16>().ok()? != 0 => hostname,
+        Some(_) => return None,
+        None => host,
+    };
+    let number = normalize_dial_target(user).ok()?;
+    (number == user && hostname.eq_ignore_ascii_case(domain)).then_some(number)
+}
+
 impl SipEngine {
-    pub fn send_message(
+    pub(crate) fn message_binding_active(&self, account_id: &str, registration_id: &str) -> bool {
+        self.registered_accounts
+            .read()
+            .get(account_id)
+            .is_some_and(|ctx| {
+                ctx.registered && !ctx.pending_unregister && ctx.call_id_header == registration_id
+            })
+    }
+
+    pub(crate) fn send_message_with_id(
         &self,
         number: &str,
         content: &str,
         account: &Account,
+        message_id: String,
     ) -> Result<String, String> {
         validate_account(account)?;
         let number = normalize_dial_target(number)?;
         validate_message_content(content)?;
+        if self
+            .get_current_settings()
+            .is_some_and(|s| s.disable_messaging)
+        {
+            return Err("SIP messaging is disabled".to_string());
+        }
+        let (registration_id, resolved) =
+            self.ensure_account_registered_with_current_configuration(account)?;
         let Some(socket) = &self.socket else {
             return Err("SIP socket not available".to_string());
         };
@@ -253,18 +291,12 @@ impl SipEngine {
         } else {
             &account.domain
         };
-        let server_addr = format!("{}:{}", account.server, account.port);
-        let resolved = self
-            .resolve_sip_addr(&account.server, account.port)
-            .ok_or_else(|| format!("Cannot resolve {server_addr}"))?;
-
         let ip = self.contact_ip();
         let port = self.local_port();
         let branch = generate_branch();
         let call_id_header = format!("{}@{}", uuid::Uuid::new_v4(), self.local_ip);
         let local_tag = generate_tag();
         let remote_uri = format!("sip:{number}@{domain}");
-        let message_id = uuid::Uuid::new_v4().to_string();
 
         let content_bytes = content.as_bytes();
         let msg = format!(
@@ -285,8 +317,20 @@ impl SipEngine {
             rport = self.via_rport_param(),
         );
 
+        // The persisted recipient and account belong to the same delivery
+        // attempt. Keep the current binding stable through the UDP send.
+        let registrations = self.registered_accounts.read();
+        if !registrations
+            .get(&account.id)
+            .is_some_and(|context| context.authorizes_dialog(&registration_id, resolved))
+        {
+            return Err(super::registration::CURRENT_ACCOUNT_NOT_REGISTERED_ERROR.to_string());
+        }
         {
             let mut pending = self.pending_messages.write();
+            if pending.values().any(|tx| tx.message_id == message_id) {
+                return Err("Message is already awaiting delivery".to_string());
+            }
             if pending.len() >= MAX_PENDING_MESSAGES {
                 return Err("Too many messages are awaiting delivery".to_string());
             }
@@ -303,7 +347,12 @@ impl SipEngine {
         }
 
         info!("[SIP] Sending MESSAGE to {}", mask_phone(&number));
-        if let Err(e) = socket.try_send_to(msg.as_bytes(), resolved) {
+        let result = super::call_control::ensure_complete_datagram_send(
+            socket.try_send_to(msg.as_bytes(), resolved),
+            msg.len(),
+        );
+        drop(registrations);
+        if let Err(e) = result {
             self.pending_messages.write().remove(&call_id_header);
             error!("[SIP] Failed to send MESSAGE: {e}");
             return Err(format!("Send MESSAGE failed: {e}"));
@@ -371,7 +420,7 @@ impl SipEngine {
             return;
         }
 
-        let parsed = match parse_incoming_message(msg, src) {
+        let parsed = match parse_incoming_message(&account.account_id, msg, src) {
             Ok(parsed) => parsed,
             Err(error) => {
                 let (status, reason) = error.response();
@@ -382,6 +431,12 @@ impl SipEngine {
             }
         };
 
+        let Some(remote_number) = local_message_sender(parsed.from, &account.local_domain) else {
+            if let Some(response) = build_stateless_response(msg, 403, "Forbidden") {
+                let _ = socket.try_send_to(response.as_bytes(), src);
+            }
+            return;
+        };
         {
             let mut cache = self.inbound_message_responses.write();
             cache.retain(|_, cached| cached.cached_at.elapsed() <= INBOUND_MESSAGE_CACHE_TTL);
@@ -419,8 +474,6 @@ impl SipEngine {
             inflight.insert(parsed.transaction_key.clone());
         }
 
-        let remote_uri = extract_uri_from_header(parsed.from).unwrap_or_default();
-        let remote_number = extract_user_from_uri_str(&remote_uri);
         let remote_name = extract_display_name(parsed.from);
         let Some(response) = build_stateless_response(msg, 200, "OK") else {
             self.inbound_messages_inflight
@@ -436,6 +489,7 @@ impl SipEngine {
             &self.event_tx,
             SipEvent::IncomingMessage {
                 message_id,
+                registration_id: account.registration_id,
                 remote_number: remote_number.clone(),
                 remote_name,
                 content: parsed.content.to_string(),
@@ -559,6 +613,54 @@ impl SipEngine {
 mod tests {
     use super::*;
 
+    #[test]
+    fn message_sender_must_round_trip_to_the_same_local_recipient() {
+        let parse = |from| local_message_sender(from, "pbx.example");
+        assert_eq!(
+            parse("<SIP:1002@PBX.example:5060>;tag=a").as_deref(),
+            Some("1002")
+        );
+        assert!(parse("<sip:10-02@pbx.example>;tag=a").is_none());
+        assert!(parse("<sip:1002@other.example>;tag=a").is_none());
+        assert!(parse("<sip:1002@pbx.example:invalid>;tag=a").is_none());
+    }
+
+    #[tokio::test]
+    async fn outbound_message_requires_the_current_binding_and_keeps_the_database_id() {
+        let (engine, peer) =
+            crate::sip::dialog::tests::offline_dialog(crate::models::CallState::Connected).await;
+        let account = engine.registered_accounts.read()["account-1"]
+            .account
+            .clone();
+        assert!(engine.message_binding_active(&account.id, "registration-call-id"));
+        assert!(!engine.message_binding_active(&account.id, "previous-registration"));
+        let send =
+            |a: &Account| engine.send_message_with_id("1002", "synthetic", a, "original-id".into());
+        let mut edited = account.clone();
+        edited.server = "other.invalid".into();
+        assert!(send(&edited).is_err());
+        assert!(peer.try_recv_from(&mut [0; 2048]).is_err());
+        assert_eq!(send(&account).unwrap(), "original-id");
+        let mut bytes = [0; 2048];
+        let (len, _) = tokio::time::timeout(Duration::from_secs(2), peer.recv_from(&mut bytes))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(bytes[..len].starts_with(b"MESSAGE "));
+        assert!(send(&account).is_err());
+        assert!(peer.try_recv_from(&mut bytes).is_err());
+        assert_eq!(
+            engine
+                .pending_messages
+                .read()
+                .values()
+                .next()
+                .unwrap()
+                .message_id,
+            "original-id"
+        );
+    }
+
     fn message(content_type: &str, content: &str, declared_length: usize) -> String {
         format!(
             "MESSAGE sip:1001@pbx.example SIP/2.0\r\n\
@@ -577,27 +679,37 @@ mod tests {
     fn incoming_plain_text_message_preserves_exact_utf8_body() {
         let content = "  hello \u{10ff}  ";
         let packet = message("text/plain; charset=utf-8", content, content.len());
-        let parsed = parse_incoming_message(&packet, "192.0.2.10:5060".parse().unwrap()).unwrap();
+        let parsed =
+            parse_incoming_message("test", &packet, "192.0.2.10:5060".parse().unwrap()).unwrap();
         let retransmission =
-            parse_incoming_message(&packet, "192.0.2.10:5090".parse().unwrap()).unwrap();
+            parse_incoming_message("test", &packet, "192.0.2.10:5090".parse().unwrap()).unwrap();
 
         assert_eq!(parsed.content, content);
         assert_eq!(parsed.transaction_key.cseq, 7);
         assert_eq!(parsed.transaction_key.via_branch, "z9hG4bK-message");
         assert_eq!(parsed.transaction_key, retransmission.transaction_key);
+        let other =
+            parse_incoming_message("other", &packet, "192.0.2.10:5060".parse().unwrap()).unwrap();
+        assert_ne!(parsed.transaction_key, other.transaction_key);
+        assert_ne!(
+            inbound_message_id(&parsed.transaction_key),
+            inbound_message_id(&other.transaction_key)
+        );
     }
 
     #[test]
     fn incoming_message_requires_exact_length_and_supported_media_type() {
         let bad_length = message("text/plain", "hello", 4);
         assert_eq!(
-            parse_incoming_message(&bad_length, "192.0.2.10:5060".parse().unwrap()).unwrap_err(),
+            parse_incoming_message("test", &bad_length, "192.0.2.10:5060".parse().unwrap())
+                .unwrap_err(),
             IncomingMessageError::BadRequest
         );
 
         let unsupported = message("application/json", "{}", 2);
         assert_eq!(
-            parse_incoming_message(&unsupported, "192.0.2.10:5060".parse().unwrap()).unwrap_err(),
+            parse_incoming_message("test", &unsupported, "192.0.2.10:5060".parse().unwrap())
+                .unwrap_err(),
             IncomingMessageError::UnsupportedMediaType
         );
     }
@@ -606,14 +718,15 @@ mod tests {
     fn incoming_message_rejects_nul_and_oversized_payloads() {
         let nul = message("text/plain", "hello\0world", 11);
         assert_eq!(
-            parse_incoming_message(&nul, "192.0.2.10:5060".parse().unwrap()).unwrap_err(),
+            parse_incoming_message("test", &nul, "192.0.2.10:5060".parse().unwrap()).unwrap_err(),
             IncomingMessageError::BadRequest
         );
 
         let oversized_content = "x".repeat(MAX_MESSAGE_BYTES + 1);
         let oversized = message("text/plain", &oversized_content, oversized_content.len());
         assert_eq!(
-            parse_incoming_message(&oversized, "192.0.2.10:5060".parse().unwrap()).unwrap_err(),
+            parse_incoming_message("test", &oversized, "192.0.2.10:5060".parse().unwrap())
+                .unwrap_err(),
             IncomingMessageError::PayloadTooLarge
         );
     }
@@ -628,10 +741,14 @@ mod tests {
             packet.replace("Max-Forwards: 70", "Max-Forwards: 0"),
             packet.replace("tag=remote-tag", "notag=remote-tag"),
         ] {
-            assert!(parse_incoming_message(&invalid, "192.0.2.10:5060".parse().unwrap()).is_err());
+            assert!(
+                parse_incoming_message("test", &invalid, "192.0.2.10:5060".parse().unwrap())
+                    .is_err()
+            );
         }
         assert_eq!(
             parse_incoming_message(
+                "test",
                 &packet.replace("Max-Forwards: 70", "Max-Forwards: 0"),
                 "192.0.2.10:5060".parse().unwrap()
             )

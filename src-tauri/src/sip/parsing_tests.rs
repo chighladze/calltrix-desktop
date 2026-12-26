@@ -258,6 +258,28 @@ fn md5_hex_known_vectors() {
 }
 
 #[test]
+fn digest_uses_only_unambiguous_parameters_and_ignores_names_in_quotes() {
+    let digest =
+        |header: &str| compute_digest_auth(header, "u", "p", "REGISTER", "sip:test.invalid");
+    let valid =
+        digest("Digest realm=\"İstanbul, nonce=label\", nonce = \"abc\", qop=\"auth,auth-int\"")
+            .unwrap();
+    assert!(valid.contains("nonce=\"abc\""));
+    assert!(valid.contains("qop=auth,"));
+    for invalid in [
+        "Digest realm=\"r\", nonce=\"\"",
+        "Digest realm=\"r\", nonce=\"abc\", Nonce=\"other\"",
+        "Digest realm=\"r\", nonce=\"abc\", algorithm=MD5, algorithm=SHA-256",
+        "Digest realm=\"r\", nonce=\"n\", opaque=\"bad\rvalue\"",
+        "Digest realm=\"r\", nonce=\"n\", qop=\"auth",
+        "Digest realm=\"r\", nonce=\"n\", qop=\"auth-int\", QOP=auth",
+        "Digest realm=\"r, nonce=label\"",
+    ] {
+        assert!(digest(invalid).is_none());
+    }
+}
+
+#[test]
 fn digest_without_qop_matches_rfc2617_chain() {
     let www = "Digest realm=\"example.com\", nonce=\"abc123\"";
     let header =
@@ -324,6 +346,18 @@ fn digest_rejects_unsupported_algorithm_and_auth_int_only() {
         "sip:r"
     )
     .is_some());
+}
+
+#[test]
+fn header_parameters_preserve_unicode_values_and_ignore_embedded_dialog_tags() {
+    let header = "Digest realm=\"İstanbul\", nonce=\"ø\"";
+    assert_eq!(extract_auth_param(header, "nonce").as_deref(), Some("ø"));
+    assert_eq!(
+        extract_tag_from_to("\"Team;tag=display\" <sip:x@s.invalid;tag=uri>;TaG=actual"),
+        "actual"
+    );
+    assert!(extract_tag_from_to("<sip:x@s.invalid;tag=uri>").is_empty());
+    assert!(extract_tag_from_to("<sip:x@s.invalid>;tag=first;tag=second").is_empty());
 }
 
 #[test]
@@ -886,6 +920,37 @@ Content-Length: 0\r\n\r\n";
 
     assert!(extract_single_header(duplicate, "To").is_none());
     assert_eq!(extract_single_header(MSG, "Call-ID"), Some("call-1@host"));
+}
+
+#[test]
+fn singleton_dialog_tag_and_top_via_ignore_quoted_and_uri_parameters() {
+    use super::parsing::{extract_param, validated_tag};
+    assert_eq!(
+        validated_tag("\"Name;tag=foo\" <sip:x@y;tag=uri>;other=\";tag=bar\""),
+        Ok(None)
+    );
+    assert_eq!(
+        validated_tag("sip:x@y;tag = Valid-token;other=\";tag=bar\""),
+        Ok(Some("Valid-token".into()))
+    );
+    for value in [
+        "<sip:x@y>;tag",
+        "<sip:x@y>;tag=\"x\"",
+        "<sip:x@y>;tag=1;tag",
+        "<sip:x@y>;tag=a;TAG=b",
+        "<sip:x@y;tag=1",
+    ] {
+        assert!(validated_tag(value).is_err());
+    }
+    assert_eq!(
+        extract_param(
+            "SIP/2.0/UDP a;branch=z9hG4bK-a, SIP/2.0/UDP b;branch=z9hG4bK-b",
+            "branch"
+        )
+        .as_deref(),
+        Some("z9hG4bK-a")
+    );
+    assert!(extract_param("SIP/2.0/UDP a, SIP/2.0/UDP b;branch=z9hG4bK-b", "branch").is_none());
 }
 
 #[test]

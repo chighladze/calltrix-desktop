@@ -247,10 +247,11 @@ impl SipEngine {
         {
             return Err(format!("Call {call_id} is not established"));
         }
-        if call
-            .local_invite
-            .as_ref()
-            .is_some_and(LocalInviteOperation::is_pending_reinvite)
+        if call.pending_answer.is_some()
+            || call
+                .local_invite
+                .as_ref()
+                .is_some_and(LocalInviteOperation::is_pending_reinvite)
         {
             return Err("Call renegotiation is still pending".to_string());
         }
@@ -478,17 +479,18 @@ impl SipEngine {
         method: &str,
         request_uri: &str,
     ) -> Result<(&'static str, String), String> {
-        let account_id = self
-            .calls
-            .read()
+        let calls = self.calls.read();
+        let call = calls
             .get(&call_id)
-            .map(|call| call.account_id.clone())
             .ok_or_else(|| "Call ended during SIP authentication".to_string())?;
-        let account = self
-            .registered_accounts
-            .read()
-            .get(&account_id)
-            .map(|context| context.account.clone())
+        let registrations = self.registered_accounts.read();
+        let account = registrations
+            .get(&call.account_id)
+            .filter(|context| {
+                call.remote_addr
+                    .is_some_and(|peer| context.authorizes_dialog(&call.registration_id, peer))
+            })
+            .map(|context| &context.account)
             .ok_or_else(|| "SIP account is unavailable for transfer authentication".to_string())?;
         let auth_user = if account.auth_id.is_empty() {
             &account.username
@@ -737,9 +739,10 @@ impl SipEngine {
             return Err("Call dialog changed before transfer cleanup".to_string());
         }
         call.confirmed_dialog_termination_sent = true;
-        call.disconnect(CallEndReason::Transfer, None);
+        let media = call.detach_ended_media(CallEndReason::Transfer, None);
         drop(calls);
         self.emit_call_state(call_id, "disconnected");
+        media.stop();
         Ok(())
     }
 
@@ -1014,6 +1017,7 @@ impl SipEngine {
         .map_err(|e| format!("Failed to send incoming redirect: {e}"))?;
         call.report.record_end_source(source);
         call.disconnect(CallEndReason::LocalRedirect, None);
+        call.cache_initial_rejection(response, dest, std::time::Instant::now());
         info!(
             "[SIP] Redirected incoming call {} to {}",
             payload.call_id,
@@ -1170,7 +1174,7 @@ fn collect_record_route_values(msg: &str) -> Vec<String> {
         .collect()
 }
 
-fn split_sip_header_list(value: &str) -> Vec<String> {
+pub(super) fn split_sip_header_list(value: &str) -> Vec<String> {
     let mut values = Vec::new();
     let mut start = 0usize;
     let mut angle_depth = 0u32;
@@ -1283,7 +1287,7 @@ fn verified_dialog_destination(
     Ok(candidate)
 }
 
-fn validate_sip_uri(uri: &str) -> Result<(), String> {
+pub(super) fn validate_sip_uri(uri: &str) -> Result<(), String> {
     if sip_uri_body(uri).is_none()
         || uri.len() > 2048
         || uri
@@ -1600,6 +1604,29 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::*;
+
+    #[tokio::test]
+    async fn dialog_auth_rejects_replacement_credentials_even_at_the_same_endpoint() {
+        let (engine, _peer) = crate::sip::dialog::tests::offline_dialog(CallState::Connected).await;
+        let auth = |method| {
+            engine.build_dialog_auth_header(
+                1,
+                407,
+                "Digest realm=\"example.invalid\", nonce=\"synthetic\"",
+                method,
+                "sip:peer@example.invalid",
+            )
+        };
+        assert!(auth("REFER").is_ok());
+        engine
+            .registered_accounts
+            .write()
+            .get_mut("account-1")
+            .unwrap()
+            .call_id_header = "replacement".into();
+        assert!(auth("REFER").is_err());
+        assert!(auth("BYE").is_err());
+    }
 
     fn refer_notify(
         event: &str,

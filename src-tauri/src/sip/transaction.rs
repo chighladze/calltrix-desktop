@@ -293,21 +293,15 @@ impl super::SipEngine {
 
     pub(super) fn send_invite_ack(
         &self,
-        call: &super::types::SipCall,
+        call: &mut super::types::SipCall,
         response: &str,
         status: u16,
-        dest: std::net::SocketAddr,
+        src: std::net::SocketAddr,
         cseq: u32,
     ) {
-        if status < 300 {
-            self.send_ack_for_cseq(call, dest, cseq);
-            return;
-        }
         let (Some(socket), Some(to)) = (&self.socket, extract_single_header(response, "To")) else {
             return;
         };
-        // A non-2xx ACK belongs to the exact challenged/failed INVITE attempt.
-        // Dialog INFO/REFER and target refresh cannot change its URI or branch.
         let Some(attempt) = call
             .local_invite
             .as_ref()
@@ -316,17 +310,27 @@ impl super::SipEngine {
         else {
             return;
         };
-        let request_uri = &attempt.request_uri;
-        let route_headers = &attempt.route_headers;
-        let packet = format!("ACK {} SIP/2.0\r\nVia: SIP/2.0/UDP {}:{};branch={}{}\r\nMax-Forwards: 70\r\n{route_headers}From: <sip:{}@{}>;tag={}\r\nTo: {}\r\nCall-ID: {}\r\nCSeq: {} ACK\r\nContent-Length: 0\r\n\r\n",
-            request_uri, self.contact_ip(), self.local_port(), attempt.via_branch, self.via_rport_param(),
-            call.local_user, call.local_domain, call.local_tag, to, call.call_id_header, cseq);
-        let _ = socket.try_send_to(packet.as_bytes(), attempt.destination);
+        let packet = if status < 300 {
+            let Some(ack) = self.build_dialog_ack(call, cseq) else {
+                return;
+            };
+            ack
+        } else {
+            // A non-2xx ACK belongs to the exact challenged/failed INVITE attempt.
+            // Dialog INFO/REFER and target refresh cannot change its URI or branch.
+            let request_uri = &attempt.request_uri;
+            let route_headers = &attempt.route_headers;
+            format!("ACK {} SIP/2.0\r\nVia: SIP/2.0/UDP {}:{};branch={}{}\r\nMax-Forwards: 70\r\n{route_headers}From: <sip:{}@{}>;tag={}\r\nTo: {}\r\nCall-ID: {}\r\nCSeq: {} ACK\r\nContent-Length: 0\r\n\r\n",
+                request_uri, self.contact_ip(), self.local_port(), attempt.via_branch, self.via_rport_param(),
+                call.local_user, call.local_domain, call.local_tag, to, call.call_id_header, cseq)
+        };
+        call.completed_acks
+            .send(socket, attempt, status, src, to, packet);
     }
 }
 
 #[cfg(test)]
-mod termination_tests {
+pub(super) mod termination_tests {
     use super::*;
     use crate::models::{CallActionSource, CallDirection, CallProgressStage, CallState};
     use crate::sip::{hold, SipEngine};
@@ -334,7 +338,7 @@ mod termination_tests {
     use std::time::{Duration, Instant};
     use tokio::net::UdpSocket;
 
-    async fn engine(early: bool) -> (SipEngine, UdpSocket) {
+    pub(in crate::sip) async fn engine(early: bool) -> (SipEngine, UdpSocket) {
         let peer = UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let mut engine = SipEngine::without_transport_for_test();
         let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
@@ -366,7 +370,7 @@ mod termination_tests {
         (engine, peer)
     }
 
-    async fn receive(peer: &UdpSocket) -> String {
+    pub(in crate::sip) async fn receive(peer: &UdpSocket) -> String {
         let mut bytes = [0; 4096];
         let (len, _) = tokio::time::timeout(Duration::from_secs(1), peer.recv_from(&mut bytes))
             .await
@@ -456,8 +460,8 @@ mod termination_tests {
         assert_eq!(engine.calls.read()[&1].state, CallState::Disconnected);
     }
 
-    fn invite_response(status: u16) -> String {
-        format!("SIP/2.0 {status} Test\r\nVia: SIP/2.0/UDP 127.0.0.1;branch=z9hG4bK-hold\r\nFrom: <sip:local@example.invalid>;tag=local\r\nTo: <sip:peer@example.invalid>;tag=remote\r\nCall-ID: hold-test\r\nCSeq: 10 INVITE\r\nContent-Length: 0\r\n\r\n")
+    pub(in crate::sip) fn invite_response(status: u16) -> String {
+        format!("SIP/2.0 {status} Test\r\nVia: SIP/2.0/UDP 127.0.0.1;branch=z9hG4bK-hold\r\nFrom: <sip:local@example.invalid>;tag=local\r\nTo: <sip:peer@example.invalid>;tag=remote\r\nCall-ID: hold-test\r\nContact: <sip:peer@example.invalid>\r\nCSeq: 10 INVITE\r\nContent-Length: 0\r\n\r\n")
     }
 
     #[tokio::test]
@@ -614,13 +618,14 @@ mod termination_tests {
             (407, "Proxy-Authenticate", "Proxy-Authorization"),
         ] {
             let (engine, peer) = engine(false).await;
-            let context = crate::sip::inbound::tests::context(
+            let mut context = crate::sip::inbound::tests::context(
                 "local",
                 "example.invalid",
                 "127.0.0.1",
                 true,
                 false,
             );
+            context.server_addr = Some(peer.local_addr().unwrap());
             engine
                 .registered_accounts
                 .write()
@@ -655,6 +660,7 @@ mod termination_tests {
             assert!(!authenticated.lines().any(|line| line.starts_with(other)));
             assert!(authenticated.contains("Route: <sip:127.0.0.1;lr>\r\n"));
             engine.handle_invite_response(&response, status, peer.local_addr().unwrap());
+            assert!(receive(&peer).await == ack);
             assert!(
                 tokio::time::timeout(Duration::from_millis(20), receive(&peer))
                     .await

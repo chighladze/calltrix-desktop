@@ -8,30 +8,23 @@ use crate::sip::validation::{
 use crate::sip::EndCallRequest;
 use tauri::Emitter;
 
-fn build_standalone_mic_monitor(settings: &AppSettings) -> Result<MicMonitor, String> {
+fn build_standalone_mic_monitor(
+    settings: &AppSettings,
+    health: std::sync::Arc<crate::audio::MonitorHealth>,
+) -> Result<MicMonitor, String> {
     let input_device_id =
         (!settings.audio_input_device.is_empty()).then_some(settings.audio_input_device.as_str());
     let output_device_id =
         (!settings.audio_output_device.is_empty()).then_some(settings.audio_output_device.as_str());
 
     MicMonitor::start(
+        health,
         input_device_id,
         output_device_id,
         settings.volume_input,
         settings.volume_output,
         settings.mic_amplification,
     )
-}
-
-/// Drop the standalone monitor outside its mutex so cpal teardown cannot hold
-/// the shared AppState lock.
-fn drop_standalone_mic_monitor(state: &AppState) -> bool {
-    let gate = std::sync::Arc::clone(&state.mic_monitor.lock().driver_gate);
-    let _driver = gate.lock();
-    let monitor = state.mic_monitor.lock().stop();
-    let was_running = monitor.is_some();
-    drop(monitor);
-    was_running
 }
 
 /// Called with the monitor state locked after all driver opens have completed.
@@ -72,9 +65,7 @@ fn recover_standalone_mic_monitor(
     let (selection_stale, probe_defaults) = {
         let mut state = monitor_state.lock();
         if call_owns_audio() {
-            let stale = state.stop();
-            drop(state);
-            drop(stale);
+            state.suspend_for_call();
             return Ok(());
         }
         let stale =
@@ -93,7 +84,8 @@ fn recover_standalone_mic_monitor(
     let (generation, default_stale, unhealthy) = {
         let mut state = monitor_state.lock();
         if call_owns_audio() {
-            (None, state.stop(), None)
+            state.suspend_for_call();
+            (None, None, None)
         } else {
             let default_stale = defaults.and_then(|(input, output, watch_input, watch_output)| {
                 state.update_default_devices(input, output, watch_input, watch_output)
@@ -112,47 +104,44 @@ fn recover_standalone_mic_monitor(
     drop(selection_stale);
     drop(default_stale);
     drop(unhealthy);
-    let Some(generation) = generation else {
+    let Some((generation, health)) = generation else {
         return Ok(());
     };
-    let result = build_standalone_mic_monitor(&settings);
+    let result = build_standalone_mic_monitor(&settings, health);
     let mut state = monitor_state.lock();
     if !state.complete_open(generation, call_owns_audio()) {
         drop(state);
         drop(result);
         return Ok(());
     }
+    let mut monitor = result.inspect_err(|_| state.recovery_pending = true)?;
     let loopback_requested = state.loopback_requested;
     drop(state);
-    match result {
-        Ok(mut monitor) => {
-            if loopback_requested {
-                if let Err(error) = monitor.start_loopback() {
-                    monitor_state.lock().recovery_pending = true;
-                    return Err(error);
-                }
-            }
+    if loopback_requested {
+        if let Err(error) = monitor.start_loopback() {
             let mut state = monitor_state.lock();
-            // The driver gate fences stop/reconfigure/media claim through commit.
-            if !prepare_standalone_monitor_commit(
-                &mut state,
-                generation,
-                call_owns_audio(),
-                &mut monitor,
-                MicMonitor::stop_loopback,
-            ) {
-                drop(state);
-                drop(monitor);
+            if !state.complete_open(generation, call_owns_audio()) {
                 return Ok(());
             }
-            state.monitor = Some(monitor);
-            Ok(())
-        }
-        Err(error) => {
-            monitor_state.lock().recovery_pending = true;
-            Err(error)
+            state.recovery_pending = true;
+            return Err(error);
         }
     }
+    let mut state = monitor_state.lock();
+    // Stop or a SIP claim can invalidate this generation during open.
+    if !prepare_standalone_monitor_commit(
+        &mut state,
+        generation,
+        call_owns_audio(),
+        &mut monitor,
+        MicMonitor::stop_loopback,
+    ) {
+        drop(state);
+        drop(monitor);
+        return Ok(());
+    }
+    state.monitor = Some(monitor);
+    Ok(())
 }
 
 async fn recover_standalone_monitor(state: &AppState) -> Result<(), String> {
@@ -201,18 +190,12 @@ pub(crate) async fn make_call(
     {
         return Err("Single-call mode does not allow another active call".to_string());
     }
-    let had_standalone_monitor = drop_standalone_mic_monitor(state.inner());
-    let result = state
+    // SIP claims the monitor immediately before opening RTP. On failure the
+    // next idle meter poll owns recovery, never the call command.
+    state
         .sip
         .make_call(&number, &account, &settings, false)
-        .await;
-    if result.is_err() && had_standalone_monitor {
-        if let Err(error) = ensure_standalone_mic_monitor(state.inner()).await {
-            let _ = error;
-            warn!("[AUDIO] Microphone monitor recovery is pending after call setup failure");
-        }
-    }
-    result
+        .await
 }
 
 fn control_window_source(window: &WebviewWindow, call_id: u32) -> Result<CallActionSource, String> {
@@ -272,18 +255,10 @@ pub(crate) async fn answer_call(
     if settings.single_call_mode && state.sip.has_other_call_media_ownership(call_id) {
         return Err("Single-call mode does not allow another active call".to_string());
     }
-    let had_standalone_monitor = drop_standalone_mic_monitor(state.inner());
-    let result = state
+    state
         .sip
         .answer_call(call_id, &settings, false, source, audio.unwrap_or_default())
-        .await;
-    if result.is_err() && had_standalone_monitor {
-        if let Err(error) = ensure_standalone_mic_monitor(state.inner()).await {
-            let _ = error;
-            warn!("[AUDIO] Microphone monitor recovery is pending after answer failure");
-        }
-    }
-    result
+        .await
 }
 
 #[tauri::command]
@@ -493,24 +468,14 @@ pub(crate) async fn start_mic_monitor(state: State<'_, AppState>) -> Result<(), 
 
 #[tauri::command]
 pub(crate) async fn stop_mic_monitor(state: State<'_, AppState>) -> Result<(), String> {
-    // Cancel immediately before waiting for a possibly pending driver open.
-    let generation = state.mic_monitor.lock().cancel_request();
-    let monitor = std::sync::Arc::clone(&state.mic_monitor);
-    tauri::async_runtime::spawn_blocking(move || {
-        let gate = std::sync::Arc::clone(&monitor.lock().driver_gate);
-        let _driver = gate.lock();
-        let stale = monitor.lock().finish_cancel(generation);
-        drop(stale);
-    })
-    .await
-    .map_err(|_| "Microphone control worker failed".to_string())?;
+    state.mic_monitor.lock().stop();
     Ok(())
 }
 
 #[tauri::command]
 pub(crate) async fn start_mic_loopback(state: State<'_, AppState>) -> Result<(), String> {
     if state.sip.is_call_media_setup_in_progress() || state.sip.has_call_media_ownership() {
-        drop_standalone_mic_monitor(state.inner());
+        state.mic_monitor.lock().suspend_for_call();
         return Err("Microphone test is unavailable during an active call".to_string());
     }
     let request = state.mic_monitor.lock().request_loopback();
@@ -525,10 +490,11 @@ pub(crate) async fn start_mic_loopback(state: State<'_, AppState>) -> Result<(),
     let monitor_state = std::sync::Arc::clone(&state.mic_monitor);
     let result = tauri::async_runtime::spawn_blocking(move || {
         let gate = std::sync::Arc::clone(&monitor_state.lock().driver_gate);
-        let _driver = gate.lock();
+        let _driver = gate
+            .try_lock()
+            .ok_or_else(|| "Microphone monitor is busy".to_string())?;
         if sip.is_call_media_setup_in_progress() || sip.has_call_media_ownership() {
-            let monitor = monitor_state.lock().stop();
-            drop(monitor);
+            monitor_state.lock().suspend_for_call();
             return Err("Microphone test is unavailable during an active call".to_string());
         }
         let mut state = monitor_state.lock();
@@ -542,6 +508,12 @@ pub(crate) async fn start_mic_loopback(state: State<'_, AppState>) -> Result<(),
         drop(state);
         let result = monitor.start_loopback();
         let mut state = monitor_state.lock();
+        if !monitor.is_active() {
+            // The stream was local to this worker when SIP or Stop revoked it.
+            drop(state);
+            drop(monitor);
+            return Ok(());
+        }
         if !state.has_loopback_request(request) {
             monitor.stop_loopback();
         }
@@ -625,7 +597,7 @@ mod tests {
         let mut state = crate::audio::MicMonitorState::default();
         state.request();
         state.loopback_requested = true;
-        let generation = state.begin_open(std::time::Instant::now(), false).unwrap();
+        let (generation, _) = state.begin_open(std::time::Instant::now(), false).unwrap();
         assert!(state.complete_open(generation, false));
         let requested_before_driver_open = state.loopback_requested;
 
@@ -652,7 +624,7 @@ mod tests {
         let mut state = crate::audio::MicMonitorState::default();
         state.request();
         state.loopback_requested = true;
-        let generation = state.begin_open(std::time::Instant::now(), false).unwrap();
+        let (generation, _) = state.begin_open(std::time::Instant::now(), false).unwrap();
         let mut audible = true;
         assert!(prepare_standalone_monitor_commit(
             &mut state,
@@ -662,7 +634,7 @@ mod tests {
             |value| *value = false,
         ));
         assert!(audible);
-        state.cancel_request();
+        state.stop();
         assert!(!prepare_standalone_monitor_commit(
             &mut state,
             generation,

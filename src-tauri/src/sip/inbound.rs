@@ -11,6 +11,7 @@ use super::SipEngine;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct InboundAccount {
     pub(super) account_id: String,
+    pub(super) registration_id: String,
     pub(super) local_user: String,
     pub(super) local_domain: String,
 }
@@ -100,6 +101,7 @@ fn request_target_matches_context(
 fn inbound_account(account_id: &str, ctx: &RegistrationContext) -> InboundAccount {
     InboundAccount {
         account_id: account_id.to_string(),
+        registration_id: ctx.call_id_header.clone(),
         local_user: ctx.account.username.clone(),
         local_domain: effective_domain(ctx).to_string(),
     }
@@ -271,6 +273,7 @@ pub(in crate::sip) mod tests {
             ),
             InboundRequestDecision::Accepted(InboundAccount {
                 account_id: "account-1".to_string(),
+                registration_id: "registration-call-id".to_string(),
                 local_user: "1001".to_string(),
                 local_domain: "pbx.example".to_string(),
             })

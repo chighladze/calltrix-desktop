@@ -23,8 +23,11 @@ const DEFAULT_DEVICE_PROBE_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 pub(crate) struct MicMonitorState {
-    /// Serializes driver construction/drop with SIP media claim, never callbacks.
+    /// Serializes standalone driver work. SIP and callbacks never wait on this.
     pub driver_gate: Arc<parking_lot::Mutex<()>>,
+    retirement: Option<tauri::async_runtime::JoinHandle<()>>,
+    /// Also covers a stream still local to a worker opening input or loopback.
+    capture: Option<Arc<MonitorHealth>>,
     pub monitor: Option<MicMonitor>,
     pub loopback_requested: bool,
     loopback_generation: u64,
@@ -43,15 +46,40 @@ impl MicMonitorState {
         self.requested = true;
     }
 
-    pub fn cancel_request(&mut self) -> u64 {
-        self.requested = false;
+    /// Keep only the meter subscription. An idle poll can retry after failed
+    /// call setup, but an explicit Stop must always win over a late failure.
+    pub fn suspend_for_call(&mut self) {
+        self.deactivate_capture();
         self.cancel_loopback();
         self.generation = self.generation.wrapping_add(1);
         self.next_attempt = None;
         self.recovery_pending = false;
         self.defaults = None;
         self.next_default_probe = None;
-        self.generation
+        if let Some(monitor) = self.monitor.take() {
+            self.retire(monitor);
+        }
+    }
+
+    pub fn stop(&mut self) {
+        self.requested = false;
+        self.suspend_for_call();
+    }
+
+    fn deactivate_capture(&mut self) {
+        if let Some(health) = self.capture.take() {
+            health.active.store(false, Ordering::Release);
+        }
+    }
+
+    fn retire<T: Send + 'static>(&mut self, stream: T) {
+        // A new monitor cannot open while the one retired stream is closing.
+        // Repeated claims have nothing to enqueue, even if CPAL never returns.
+        let gate = Arc::clone(&self.driver_gate);
+        self.retirement = Some(tauri::async_runtime::spawn_blocking(move || {
+            let _driver = gate.lock();
+            drop(stream);
+        }));
     }
 
     pub fn request_loopback(&mut self) -> u64 {
@@ -78,20 +106,8 @@ impl MicMonitorState {
         }
     }
 
-    pub fn finish_cancel(&mut self, generation: u64) -> Option<MicMonitor> {
-        if self.generation == generation && !self.requested {
-            self.monitor.take()
-        } else {
-            None
-        }
-    }
-
-    pub fn stop(&mut self) -> Option<MicMonitor> {
-        self.cancel_request();
-        self.monitor.take()
-    }
-
     pub fn reconfigure(&mut self) -> Option<MicMonitor> {
+        self.deactivate_capture();
         self.generation = self.generation.wrapping_add(1);
         self.next_attempt = None;
         self.recovery_pending = self.requested;
@@ -156,10 +172,18 @@ impl MicMonitorState {
         }
     }
 
-    pub fn begin_open(&mut self, now: Instant, call_owns_audio: bool) -> Option<u64> {
+    pub fn begin_open(
+        &mut self,
+        now: Instant,
+        call_owns_audio: bool,
+    ) -> Option<(u64, Arc<MonitorHealth>)> {
         if !self.requested
             || self.opening
             || call_owns_audio
+            || self
+                .retirement
+                .as_ref()
+                .is_some_and(|worker| !worker.inner().is_finished())
             || self
                 .monitor
                 .as_mut()
@@ -170,7 +194,10 @@ impl MicMonitorState {
         }
         self.opening = true;
         self.next_attempt = Some(now + Duration::from_secs(2));
-        Some(self.generation)
+        self.deactivate_capture();
+        let health = Arc::new(MonitorHealth::new());
+        self.capture = Some(Arc::clone(&health));
+        Some((self.generation, health))
     }
 
     pub fn complete_open(&mut self, generation: u64, call_owns_audio: bool) -> bool {
@@ -184,7 +211,7 @@ impl MicMonitorState {
     }
 }
 
-struct MonitorHealth {
+pub(crate) struct MonitorHealth {
     active: AtomicBool,
     failure: AtomicU8,
     input_callbacks: AtomicU64,
@@ -192,6 +219,14 @@ struct MonitorHealth {
 }
 
 impl MonitorHealth {
+    fn check_active(&self) -> Result<(), String> {
+        if self.active.load(Ordering::Acquire) {
+            Ok(())
+        } else {
+            Err("Microphone monitor was stopped".into())
+        }
+    }
+
     fn new() -> Self {
         Self {
             active: AtomicBool::new(true),
@@ -293,13 +328,15 @@ pub struct MicMonitor {
 
 impl MicMonitor {
     /// Open an input stream on the given device (or default) and start tracking peak level.
-    pub fn start(
+    pub(crate) fn start(
+        health: Arc<MonitorHealth>,
         input_device_id: Option<&str>,
         output_device_id: Option<&str>,
         volume_input: f32,
         volume_output: f32,
         mic_amplification: bool,
     ) -> Result<Self, String> {
+        health.check_active()?;
         let host = cpal::default_host();
 
         let device = if let Some(id) = input_device_id.filter(|s| !s.is_empty()) {
@@ -323,7 +360,6 @@ impl MicMonitor {
 
         let level = Arc::new(AtomicU32::new(0u32));
         let level_cb = Arc::clone(&level);
-        let health = Arc::new(MonitorHealth::new());
         let health_cb = Arc::clone(&health);
         let capture_health = Arc::clone(&health);
 
@@ -400,6 +436,7 @@ impl MicMonitor {
                 )
             };
         }
+        health.check_active()?;
         let stream = match input_sample_format {
             SampleFormat::F32 => build_monitor_input!(f32),
             SampleFormat::I16 => build_monitor_input!(i16),
@@ -408,6 +445,7 @@ impl MicMonitor {
         }
         .map_err(|_| "Could not open microphone".to_string())?;
 
+        health.check_active()?;
         stream
             .play()
             .map_err(|_| "Could not start microphone".to_string())?;
@@ -473,6 +511,7 @@ impl MicMonitor {
     }
 
     fn try_start_loopback(&mut self) -> Result<(), String> {
+        self.health.check_active()?;
         if self.loopback_stream.is_some() {
             self.output_progress = Some(CallbackProgress::new(
                 Instant::now(),
@@ -510,6 +549,7 @@ impl MicMonitor {
             .take()
             .ok_or_else(|| "Loopback audio buffer is not available".to_string())?;
 
+        self.health.check_active()?;
         let stream = build_loopback_output_stream(
             &device,
             supported,
@@ -523,6 +563,7 @@ impl MicMonitor {
             },
         )?;
 
+        self.health.check_active()?;
         stream
             .play()
             .map_err(|_| "Could not start speaker test".to_string())?;
@@ -534,6 +575,10 @@ impl MicMonitor {
         self.loopback_active.store(true, Ordering::Relaxed);
         self.loopback_stream = Some(SendStream(stream));
         Ok(())
+    }
+
+    pub(crate) fn is_active(&self) -> bool {
+        self.health.active.load(Ordering::Acquire)
     }
 
     /// Disable loopback.
@@ -896,22 +941,80 @@ mod tests {
         assert!(state.begin_open(now, false).is_none());
         state.request();
         assert!(state.begin_open(now, true).is_none());
-        let generation = state.begin_open(now, false).unwrap();
+        let (generation, _) = state.begin_open(now, false).unwrap();
         assert!(state.begin_open(now, false).is_none());
         assert!(state.complete_open(generation, false));
         assert!(state
             .begin_open(now + Duration::from_secs(1), false)
             .is_none());
-        let generation = state
+        let (generation, _) = state
             .begin_open(now + Duration::from_secs(2), false)
             .unwrap();
         state.stop();
         state.request();
         assert!(!state.complete_open(generation, false));
-        let generation = state
+        let (generation, _) = state
             .begin_open(now + Duration::from_secs(3), false)
             .unwrap();
         assert!(!state.complete_open(generation, true));
+    }
+
+    #[test]
+    fn sip_claim_revokes_inflight_capture_without_waiting_for_driver() {
+        let now = Instant::now();
+        let mut state = MicMonitorState::default();
+        state.request();
+        let loopback = state.request_loopback();
+        let (generation, health) = state.begin_open(now, false).unwrap();
+        let gate = Arc::clone(&state.driver_gate);
+        let stalled_open = gate.lock();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            state.suspend_for_call();
+            tx.send(state).unwrap();
+        });
+        let claimed = rx.recv_timeout(Duration::from_secs(2));
+        drop(stalled_open);
+        worker.join().unwrap();
+        let mut state = claimed.expect("SIP must never wait on the monitor driver");
+        assert!(health.check_active().is_err());
+        assert!(!state.has_loopback_request(loopback));
+        assert!(!state.complete_open(generation, false));
+        assert!(state.begin_open(now, true).is_none());
+
+        // A failed call leaves the meter subscribed. The next idle poll can
+        // recover capture, but cannot revive the old stream or speaker test.
+        let (retry, fresh) = state.begin_open(now, false).unwrap();
+        assert!(fresh.check_active().is_ok());
+        assert!(state.complete_open(retry, false));
+        assert!(!state.loopback_requested);
+        state.suspend_for_call();
+        state.stop();
+        assert!(fresh.check_active().is_err());
+        assert!(state.begin_open(now, false).is_none());
+    }
+
+    #[test]
+    fn stalled_retirement_prevents_another_open_until_driver_release() {
+        let now = Instant::now();
+        let mut state = MicMonitorState::default();
+        state.request();
+        let gate = Arc::clone(&state.driver_gate);
+        let stalled_driver = gate.lock();
+        let (stream, closed) = std::sync::mpsc::channel::<()>();
+        state.retire(stream);
+        for _ in 0..10 {
+            state.suspend_for_call();
+            assert!(state.begin_open(now, false).is_none());
+        }
+        assert_eq!(closed.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
+        drop(stalled_driver);
+        tauri::async_runtime::block_on(state.retirement.take().unwrap()).unwrap();
+        assert_eq!(
+            closed.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        );
+        assert!(state.begin_open(now, false).is_some());
     }
 
     #[test]
@@ -920,7 +1023,7 @@ mod tests {
         let now = Instant::now();
         state.request();
         state.loopback_requested = true;
-        let generation = state.begin_open(now, false).unwrap();
+        let (generation, _) = state.begin_open(now, false).unwrap();
         assert!(state.complete_open(generation, false));
         assert!(state.loopback_requested);
         state.stop();
@@ -951,20 +1054,20 @@ mod tests {
         state.request();
         state.loopback_requested = true;
         state.update_devices("input:Built-in", "");
-        let generation = state.begin_open(now, false).unwrap();
+        let (generation, _) = state.begin_open(now, false).unwrap();
         state.update_devices("input:Built-in", "");
         assert!(state.complete_open(generation, false));
         state.update_devices("input:USB", "output:USB");
         assert!(!state.complete_open(generation, false));
         assert!(state.loopback_requested);
-        let replacement = state.begin_open(now, false).unwrap();
+        let (replacement, _) = state.begin_open(now, false).unwrap();
         assert!(state.complete_open(replacement, false));
-        state.cancel_request();
+        state.stop();
         assert!(!state.complete_open(replacement, false));
         assert!(!state.loopback_requested);
-        let cancelled = state.cancel_request();
+        state.stop();
         state.request();
-        state.finish_cancel(cancelled);
+        assert!(!state.complete_open(replacement, false));
         assert!(state.begin_open(now, false).is_some());
     }
 
@@ -976,7 +1079,7 @@ mod tests {
         state.update_devices("", "");
         assert_eq!(state.default_device_probe(now, "", ""), Some((true, true)));
         state.update_default_devices(Some("Built-in".into()), Some("Speaker".into()), true, true);
-        let generation = state.begin_open(now, false).unwrap();
+        let (generation, _) = state.begin_open(now, false).unwrap();
         assert!(state.complete_open(generation, false));
 
         assert_eq!(
@@ -993,7 +1096,7 @@ mod tests {
         state.loopback_requested = true;
         state.update_default_devices(Some("Built-in".into()), Some("USB".into()), true, true);
         assert!(!state.complete_open(generation, false));
-        let output_replacement = state
+        let (output_replacement, _) = state
             .begin_open(now + Duration::from_secs(1), false)
             .unwrap();
         assert!(state.complete_open(output_replacement, false));

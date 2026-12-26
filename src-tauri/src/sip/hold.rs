@@ -262,6 +262,10 @@ pub(in crate::sip) mod tests {
                 remote_invite_cseq: 0,
                 last_remote_bye_cseq: None,
                 last_incoming_invite_response: None,
+                last_rejected_invite_response: None,
+                answer_cancel: None,
+                completed_acks: Default::default(),
+                pending_answer: None,
                 local_hold: false,
                 remote_hold: false,
                 remote_media_direction: "sendrecv",
@@ -292,6 +296,7 @@ pub(in crate::sip) mod tests {
                 history_recorded: false,
                 history_id: uuid::Uuid::new_v4().to_string(),
                 account_id: "test".into(),
+                registration_id: "registration-call-id".into(),
                 local_user: "local".into(),
                 local_domain: "example.invalid".into(),
                 remote_contact: None,
@@ -318,7 +323,7 @@ pub(in crate::sip) mod tests {
 
     pub(in crate::sip) fn response(status: u16, cseq: u32, direction: &str) -> String {
         let body = format!("v=0\r\no=- 1 2 IN IP4 192.0.2.2\r\ns=-\r\nc=IN IP4 192.0.2.2\r\nt=0 0\r\nm=audio 4000 RTP/AVP 0\r\na=rtpmap:0 PCMU/8000\r\na=ptime:20\r\na={direction}\r\n");
-        format!("SIP/2.0 {status} Test\r\nVia: SIP/2.0/UDP 192.0.2.1:5060;branch=z9hG4bK-hold\r\nFrom: <sip:local@example.invalid>;tag=local\r\nTo: <sip:peer@example.invalid>;tag=remote\r\nCall-ID: hold-test\r\nCSeq: {cseq} INVITE\r\nContent-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{body}", body.len())
+        format!("SIP/2.0 {status} Test\r\nVia: SIP/2.0/UDP 192.0.2.1:5060;branch=z9hG4bK-hold\r\nFrom: <sip:local@example.invalid>;tag=local\r\nTo: <sip:peer@example.invalid>;tag=remote\r\nCall-ID: hold-test\r\nContact: <sip:peer@example.invalid>\r\nCSeq: {cseq} INVITE\r\nContent-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{body}", body.len())
     }
 
     #[test]

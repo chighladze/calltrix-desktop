@@ -525,10 +525,7 @@ pub fn run() {
             sip_engine.set_settings_manager(Arc::clone(&settings_mgr));
             let mic_monitor_for_media_claim = Arc::clone(&mic_monitor);
             sip_engine.set_media_claim_hook(Arc::new(move || {
-                let gate = mic_monitor_for_media_claim.lock().driver_gate.clone();
-                let _driver = gate.lock();
-                let monitor = mic_monitor_for_media_claim.lock().stop();
-                drop(monitor);
+                mic_monitor_for_media_claim.lock().suspend_for_call();
             }));
             info!("[APP] SIP engine initialized");
 
@@ -643,12 +640,27 @@ pub fn run() {
                         }
                         SipEvent::IncomingMessage {
                             message_id,
+                            registration_id,
                             remote_number,
                             remote_name,
                             content,
                             account_id,
                             persistence_ack,
                         } => {
+                            // Never wait for a registrar transaction on the event
+                            // bridge. A changing account gets a retryable 503.
+                            let Some(state) = app_handle.try_state::<AppState>() else {
+                                let _ = persistence_ack.send(false);
+                                continue;
+                            };
+                            let Ok(_command) = state.account_command_lock.try_lock() else {
+                                let _ = persistence_ack.send(false);
+                                continue;
+                            };
+                            if !state.sip.message_binding_active(&account_id, &registration_id) {
+                                let _ = persistence_ack.send(false);
+                                continue;
+                            }
                             let payload = IncomingMessageEvent {
                                 id: message_id,
                                 remote_number: remote_number.clone(),

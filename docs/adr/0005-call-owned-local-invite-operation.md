@@ -40,11 +40,11 @@ Exact attempt tokens guard send-failure cleanup, preventing an older failure fro
 
 Valid INVITE responses remain matchable after unrelated dialog requests, and mixed or superseded identities cannot mutate the current operation. Incoming and outgoing transaction branches have unambiguous owners. Later work on ACK, timers, hold and CANCEL can reuse this identity boundary.
 
-The model retains one completed local attempt per call and adds in-memory strings/socket data. Call sites must allocate dialog CSeq explicitly and must use exact-attempt cleanup. The existing full timeout/retransmission lifecycle remains incomplete until later plan items.
+The model retains one current local attempt per call and adds in-memory strings/socket data. Call sites must allocate dialog CSeq explicitly and must use exact-attempt cleanup. The alpha also has a bounded ACK cache and [separate transaction timers](../DESKTOP_RELIABILITY.md#calls-and-audio).
 
 ## Security And Privacy
 
-No permissions, trust boundary or external service changes. Request-URI and destination are sensitive runtime metadata: they stay private to SIP state, are excluded from IPC/persistence, and must not be logged. Credentials, Authorization headers, challenges, SDP and message contents are not retained in the new model. Response source validation remains same-IP compatible and does not broaden accepted peers.
+Keep Request-URI and destination private to SIP state. Exclude them from IPC, persistence and logs. Attempt identity contains no credentials or SDP. The candidate's separate retransmission state temporarily holds the exact outgoing INVITE, including SDP and any Digest response, in memory. Clear that packet when the transaction leaves Calling. Never include it in logs or reports. Duplicate responses for earlier attempts must match the original source endpoint before replaying a cached ACK.
 
 ## Compatibility And Migration
 

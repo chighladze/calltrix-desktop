@@ -1,9 +1,11 @@
 // SIP engine implementation.
 // Handles registration, call signaling, media negotiation, and related SIP features.
 
+mod answer;
 mod auth;
 mod call_control;
 mod call_report;
+mod completed_ack;
 mod dialog;
 mod dtmf;
 mod engine;
@@ -14,6 +16,7 @@ mod invite_response;
 mod logging;
 mod media_controls;
 mod messaging;
+mod outgoing_invite;
 mod parsing;
 mod recording;
 mod registration;

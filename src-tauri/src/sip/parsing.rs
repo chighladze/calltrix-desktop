@@ -102,7 +102,86 @@ pub(super) fn extract_single_header<'a>(msg: &'a str, name: &str) -> Option<&'a 
 }
 
 pub(super) fn extract_tag_from_to(header_val: &str) -> String {
-    extract_param(header_val, "tag").unwrap_or_default()
+    validated_tag(header_val).ok().flatten().unwrap_or_default()
+}
+
+/// Only Ok(None) is an untagged address, as required for an initial INVITE.
+pub(super) fn validated_tag(header: &str) -> Result<Option<String>, ()> {
+    validated_token_parameter(header, "tag")
+}
+
+/// Parse a singleton token outside display names, quoted parameters and
+/// bracketed URIs. A comma separates Via entries but is invalid in From/To.
+fn validated_token_parameter(header: &str, name: &str) -> Result<Option<String>, ()> {
+    let mut quoted = false;
+    let mut escaped = false;
+    let mut in_uri = false;
+    let mut after_uri = false;
+    let mut param_start = None;
+    let mut found = None;
+    for (index, byte) in header.bytes().enumerate().chain([(header.len(), b';')]) {
+        if escaped {
+            escaped = false;
+        } else if quoted {
+            match byte {
+                b'\\' => escaped = true,
+                b'"' => quoted = false,
+                _ => {}
+            }
+        } else if in_uri {
+            match byte {
+                b'>' => {
+                    in_uri = false;
+                    after_uri = true;
+                }
+                b'<' | b'"' => return Err(()),
+                _ => {}
+            }
+        } else if matches!(byte, b';' | b',') {
+            if let Some(start) = param_start {
+                let item = header[start..index].trim();
+                let (key, value) = item.split_once('=').unwrap_or((item, ""));
+                let key = key.trim();
+                if key.is_empty() || !key.bytes().all(is_sip_token_byte) {
+                    return Err(());
+                }
+                if key.eq_ignore_ascii_case(name) {
+                    let token = value.trim();
+                    if found.is_some() || token.is_empty() || !token.bytes().all(is_sip_token_byte)
+                    {
+                        return Err(());
+                    }
+                    found = Some(token.to_owned());
+                }
+            } else if header[..index].trim().is_empty() {
+                return Err(());
+            }
+            if byte == b',' {
+                if name != "branch" {
+                    return Err(());
+                }
+                break;
+            }
+            param_start = Some(index + 1);
+        } else if after_uri && param_start.is_none() && !byte.is_ascii_whitespace() {
+            return Err(());
+        } else {
+            match byte {
+                b'"' => quoted = true,
+                b'<' if param_start.is_none() && name == "tag" => in_uri = true,
+                b'<' | b'>' => return Err(()),
+                _ => {}
+            }
+        }
+    }
+    if quoted || in_uri {
+        return Err(());
+    }
+    Ok(found)
+}
+
+pub(super) fn is_sip_token_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b"-.!%*_+\x60'~".contains(&b)
 }
 
 pub(super) fn extract_uri_from_header(header_val: &str) -> Option<String> {
@@ -194,8 +273,10 @@ pub(super) fn extract_sdp_connection(sdp: &str) -> String {
 }
 
 pub(super) fn extract_auth_param(header: &str, param_name: &str) -> Option<String> {
-    let lower = header.to_lowercase();
-    let search = format!("{}=", param_name.to_lowercase());
+    // Only the parameter name is case insensitive. Byte offsets into an
+    // international header must remain valid for slicing the original.
+    let lower = header.to_ascii_lowercase();
+    let search = format!("{}=", param_name.to_ascii_lowercase());
     let mut search_start = 0usize;
     while let Some(relative) = lower[search_start..].find(&search) {
         let pos = search_start + relative;
@@ -225,6 +306,11 @@ pub(super) fn extract_auth_param(header: &str, param_name: &str) -> Option<Strin
 }
 
 pub(super) fn extract_param(header_line: &str, param_name: &str) -> Option<String> {
+    if param_name == "branch" {
+        return validated_token_parameter(header_line, "branch")
+            .ok()
+            .flatten();
+    }
     extract_auth_param(header_line, param_name)
 }
 

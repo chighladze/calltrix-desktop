@@ -121,6 +121,27 @@ fn emit_call_state_for_locked_call(engine: &SipEngine, call: &SipCall, state: &s
     );
 }
 
+// Cancellation at the device-open await must release the answer claim.
+// A concurrent CANCEL or local hangup already ended the call and wins.
+struct AnswerClaim<'a> {
+    engine: &'a SipEngine,
+    call_id: u32,
+    armed: bool,
+}
+
+impl Drop for AnswerClaim<'_> {
+    fn drop(&mut self) {
+        if self.armed {
+            if let Some(call) = self.engine.calls.write().get_mut(&self.call_id) {
+                if complete_connecting_state(&mut call.state, CallState::Ringing) {
+                    call.answer_cancel = None;
+                    emit_call_state_for_locked_call(self.engine, call, "ringing");
+                }
+            }
+        }
+    }
+}
+
 impl SipEngine {
     // ---------- Outgoing Call ----------
 
@@ -134,7 +155,8 @@ impl SipEngine {
         // The settings object may have been edited after the last successful
         // REGISTER. Authorize the call against the exact runtime binding
         // snapshot before allocating call capacity, RTP, or any other media.
-        self.ensure_account_registered_with_current_configuration(account)?;
+        let (registration_id, resolved) =
+            self.ensure_account_registered_with_current_configuration(account)?;
         self.ensure_call_capacity()?;
         let _media_setup_guard = self.begin_call_media_setup()?;
         if settings.single_call_mode && self.has_call_media_ownership() {
@@ -156,11 +178,6 @@ impl SipEngine {
         } else {
             &account.domain
         };
-        let server_addr = format!("{}:{}", account.server, account.port);
-        let resolved = self
-            .resolve_sip_addr(&account.server, account.port)
-            .ok_or_else(|| format!("Cannot resolve {server_addr}"))?;
-
         let offered_codecs = effective_offer_codecs(settings);
         let selected_codec = offered_codecs.first().copied().unwrap_or(CodecType::PCMU);
         let mut local_video_enabled = enable_video;
@@ -297,7 +314,6 @@ impl SipEngine {
             remote_uri.clone(),
             resolved,
         );
-        let initial_invite_identity = local_invite.attempt.identity.clone();
         let sip_call = SipCall {
             call_id,
             report: super::call_report::CallReportTrace::new(Instant::now()),
@@ -313,6 +329,10 @@ impl SipEngine {
             remote_invite_cseq: 0,
             last_remote_bye_cseq: None,
             last_incoming_invite_response: None,
+            last_rejected_invite_response: None,
+            answer_cancel: None,
+            completed_acks: Default::default(),
+            pending_answer: None,
             local_hold: false,
             remote_hold: false,
             remote_media_direction: "sendrecv",
@@ -336,6 +356,7 @@ impl SipEngine {
             connected_at: None,
             history_recorded: false,
             account_id: account.id.clone(),
+            registration_id,
             incoming_invite_branch: None,
             local_user: account.username.clone(),
             local_domain: domain.to_string(),
@@ -357,65 +378,56 @@ impl SipEngine {
             negotiated_video_codec: None,
         };
 
-        self.calls.write().insert(call_id, sip_call);
-        self.emit_call_state(call_id, "dialing");
-
-        if let Err(e) = ensure_complete_datagram_send(
-            socket.try_send_to(invite.as_bytes(), resolved),
-            invite.len(),
-        ) {
+        // Publish dialing, send once and arm the timer as one operation.
+        // A concurrent hangup cannot slip between publication and this send.
+        let mut calls = self.calls.write();
+        // Device startup yielded. Recheck the original binding under the
+        // same lock order used for challenges and pin it through the send.
+        let registrations = self.registered_accounts.read();
+        if !registrations
+            .get(&account.id)
+            .is_some_and(|context| context.authorizes_dialog(&sip_call.registration_id, resolved))
+        {
+            drop(registrations);
+            drop(calls);
+            return Err(super::registration::CURRENT_ACCOUNT_NOT_REGISTERED_ERROR.to_string());
+        }
+        let call = calls.entry(call_id).insert_entry(sip_call).into_mut();
+        emit_call_state_for_locked_call(self, call, "dialing");
+        let operation = call.local_invite.as_mut().expect("new outgoing INVITE");
+        let sent = operation.send_initial(socket, invite, Instant::now());
+        drop(registrations);
+        if let Err(e) = sent {
+            call.setup_deadline = None;
+            let media = call.detach_ended_media(CallEndReason::TransportFailure, None);
+            emit_call_state_for_locked_call(self, call, "disconnected");
+            drop(calls);
+            media.stop();
             error!("[SIP] Failed to send INVITE: {e}");
-            let ended_media = {
-                let mut calls = self.calls.write();
-                calls
-                    .get_mut(&call_id)
-                    .filter(|call| {
-                        call.state != CallState::Disconnected
-                            && call.local_invite.as_ref().is_some_and(|operation| {
-                                operation.attempt.identity == initial_invite_identity
-                            })
-                    })
-                    .map(|call| {
-                        call.setup_deadline = None;
-                        let media = call.detach_ended_media(CallEndReason::TransportFailure, None);
-                        emit_call_state_for_locked_call(self, call, "disconnected");
-                        media
-                    })
-            };
-            if let Some(media) = ended_media {
-                media.stop();
-            }
             return Err(format!("Send INVITE failed: {e}"));
         }
-        info!(
-            "[SIP] INVITE sent for call {} ({} bytes)",
-            call_id,
-            invite.len()
-        );
+        drop(calls);
+        info!("[SIP] INVITE sent for call {call_id}");
         Ok(call_id)
     }
 
-    /// Expires initial call setup from the shared SIP receive loop. A single
+    /// Services initial call setup from the shared SIP receive loop. A single
     /// bounded sweeper avoids one sleeper task per call and keeps timeout,
     /// signaling, media cleanup, and terminal events in one lifecycle path.
-    pub(super) fn expire_call_setups(&self) {
-        let now = Instant::now();
+    pub(super) fn service_call_setups(&self, now: Instant) {
         let ip = self.contact_ip();
         let port = self.local_port();
         let rport = self.via_rport_param();
         let mut packets = Vec::new();
-        let mut expired_call_ids = Vec::new();
+        let mut ended_calls = Vec::new();
 
         {
             let mut calls = self.calls.write();
             for call in calls.values_mut() {
+                call.completed_acks.expire(now);
                 let Some(deadline) = call.setup_deadline else {
                     continue;
                 };
-                if deadline > now {
-                    continue;
-                }
-
                 // Opening devices may outlive the original ring deadline. Keep
                 // the claim intact, but let a rollback expire on the next pass.
                 if call.direction == CallDirection::Incoming && call.state == CallState::Connecting
@@ -432,11 +444,24 @@ impl SipEngine {
                     }
                     CallDirection::Incoming => call.state == CallState::Ringing,
                 };
-                call.setup_deadline = None;
                 if !is_waiting {
+                    call.setup_deadline = None;
                     continue;
                 }
 
+                let reason = if now >= deadline {
+                    CallEndReason::SetupTimeout
+                } else if call.direction == CallDirection::Outgoing {
+                    let Some(reason) = call.local_invite.as_mut().and_then(|operation| {
+                        operation.service_initial_invite(self.socket.as_deref(), now)
+                    }) else {
+                        continue;
+                    };
+                    reason
+                } else {
+                    continue;
+                };
+                call.setup_deadline = None;
                 match call.direction {
                     CallDirection::Outgoing => {
                         if let Some(attempt) = call
@@ -483,19 +508,16 @@ impl SipEngine {
                     CallDirection::Incoming => {
                         if let Some(dest) = call.remote_addr {
                             if let Some(response) = call.setup_timeout_response.clone() {
-                                call.last_incoming_invite_response = Some(CachedInviteResponse {
-                                    cseq: call.incoming_invite_cseq,
-                                    response: response.clone(),
-                                });
+                                call.cache_initial_rejection(response.clone(), dest, now);
                                 packets.push((response, dest));
                             }
                         }
                     }
                 }
 
-                call.disconnect(CallEndReason::SetupTimeout, None);
+                let media = call.detach_ended_media(reason, None);
                 call.terminal_retention_until = Some(now + Duration::from_secs(64));
-                expired_call_ids.push(call.call_id);
+                ended_calls.push((call.call_id, media));
             }
         }
 
@@ -504,9 +526,10 @@ impl SipEngine {
                 let _ = socket.try_send_to(packet.as_bytes(), destination);
             }
         }
-        for call_id in expired_call_ids {
+        for (call_id, media) in ended_calls {
             self.emit_call_state(call_id, "disconnected");
-            info!("[SIP] Call setup expired");
+            media.stop();
+            info!("[SIP] Call setup ended");
         }
     }
 
@@ -547,6 +570,7 @@ impl SipEngine {
             local_video_enabled,
             socket,
             _media_setup_guard,
+            cancelled,
         ) = {
             let mut calls = self.calls.write();
             let other_call_owns_audio = settings.single_call_mode
@@ -567,6 +591,8 @@ impl SipEngine {
             let media_setup_guard = self.begin_call_media_setup()?;
             let claimed = claim_ringing_state(&mut call.state);
             debug_assert!(claimed, "ringing state was validated under the call lock");
+            let (cancel, cancelled) = tokio::sync::oneshot::channel();
+            call.answer_cancel = Some(cancel);
             call.report.record_answer(source);
             let local_video_enabled = enable_video && call.remote_offered_video;
             emit_call_state_for_locked_call(self, call, "connecting");
@@ -584,6 +610,7 @@ impl SipEngine {
                 local_video_enabled,
                 socket,
                 media_setup_guard,
+                cancelled,
             )
         };
 
@@ -624,10 +651,11 @@ impl SipEngine {
                     Some(call) => {
                         if call.state == CallState::Connecting {
                             call.disconnect(CallEndReason::MediaFailure, None);
-                            call.last_incoming_invite_response = Some(CachedInviteResponse {
-                                cseq: invite_cseq,
-                                response: response.clone(),
-                            });
+                            call.cache_initial_rejection(
+                                response.clone(),
+                                remote_addr,
+                                Instant::now(),
+                            );
                             emit_call_state_for_locked_call(self, call, "disconnected");
                             true
                         } else {
@@ -683,24 +711,18 @@ impl SipEngine {
         };
 
         self.notify_media_claimed();
-        let rtp_session = match RtpSession::start(rtp_config).await {
-            Ok(session) => session,
-            Err(error) => {
-                let restored = {
-                    let mut calls = self.calls.write();
-                    calls.get_mut(&call_id).is_some_and(|call| {
-                        let restored =
-                            complete_connecting_state(&mut call.state, CallState::Ringing);
-                        if restored {
-                            emit_call_state_for_locked_call(self, call, "ringing");
-                        }
-                        restored
-                    })
-                };
-                let _ = restored;
-                return Err(format!("RTP start failed: {error}"));
-            }
+        let mut claim = AnswerClaim {
+            engine: self,
+            call_id,
+            armed: true,
         };
+        let rtp_session = tokio::select! {
+            biased;
+            _ = cancelled => return Err(format!("Call {call_id} is no longer awaiting answer")),
+            result = RtpSession::start(rtp_config) => result
+                .map_err(|error| format!("RTP start failed: {error}"))?,
+        };
+        claim.armed = false;
         let rtp_port = rtp_session.local_port();
 
         let port = self.local_port();
@@ -727,6 +749,7 @@ impl SipEngine {
                 return Err(format!("Call {call_id} is no longer awaiting answer"));
             }
 
+            call.answer_cancel = None;
             call.report.mark_stage(CallProgressStage::MediaReady);
             let previous_local_video_enabled = call.local_video_enabled;
             let previous_video_negotiated = call.video_negotiated;
@@ -787,7 +810,13 @@ impl SipEngine {
                 response.len(),
             ) {
                 Ok(()) => {
-                    call.report.initial_answer_sent(Instant::now());
+                    let sent_at = Instant::now();
+                    call.report.initial_answer_sent(sent_at);
+                    call.pending_answer = Some(super::answer::PendingAnswer::new(
+                        sent_at,
+                        invite_cseq,
+                        remote_addr,
+                    ));
                     call.local_hold = false;
                     call.remote_hold = media_permissions.remote_places_call_on_hold;
                     call.remote_media_direction = remote_offer.remote_direction;
@@ -961,10 +990,7 @@ impl SipEngine {
                     call_id_h = call.call_id_header,
                     invite_cseq = call.incoming_invite_cseq,
                 );
-                call.last_incoming_invite_response = Some(CachedInviteResponse {
-                    cseq: call.incoming_invite_cseq,
-                    response: response.clone(),
-                });
+                call.cache_initial_rejection(response.clone(), dest, Instant::now());
                 let _ = socket.try_send_to(response.as_bytes(), dest);
                 info!("[SIP] Sent 486 Busy Here for incoming call {call_id}");
             } else {
@@ -984,10 +1010,11 @@ impl SipEngine {
             CallEndReason::LocalHangup
         };
         call.report.record_end_source(source);
-        call.disconnect(reason, None);
+        let media = call.detach_ended_media(reason, None);
         call.hold_transaction.take();
         drop(calls);
         self.emit_call_state(call_id, "disconnected");
+        media.stop();
         Ok(())
     }
     // ---------- Hold / Resume ----------
@@ -1012,6 +1039,9 @@ impl SipEngine {
 
         if !matches!(call.state, CallState::Connected | CallState::OnHold) {
             return Err(format!("Call {call_id} is not established"));
+        }
+        if call.pending_answer.is_some() {
+            return Err("Waiting for the peer to acknowledge the SIP answer".to_string());
         }
 
         // Keep the operation owned until its RPC result is settled, including
@@ -1278,9 +1308,15 @@ mod tests {
     #[tokio::test]
     async fn late_decline_preserves_remote_cancel_while_answer_is_connecting() {
         let (engine, peer) = offline_dialog(CallState::Connecting).await;
+        let (cancel_open, mut opening) = tokio::sync::oneshot::channel();
+        engine.calls.write().get_mut(&1).unwrap().answer_cancel = Some(cancel_open);
         engine.calls.write().get_mut(&1).unwrap().connected_at = None;
         let cancel = request("CANCEL", "", "").replace(";tag=local-tag\r\nCall-ID", "\r\nCall-ID");
         engine.handle_incoming_cancel(&cancel, peer.local_addr().unwrap());
+        assert_eq!(
+            opening.try_recv(),
+            Err(tokio::sync::oneshot::error::TryRecvError::Closed)
+        );
         engine
             .end_call(1, EndCallRequest::Decline(CallActionSource::MainWindow))
             .unwrap();
@@ -1404,6 +1440,22 @@ mod tests {
         assert_eq!(evidence.connected_at, None);
     }
 
+    #[tokio::test]
+    async fn aborted_device_open_releases_only_live_answer_claims() {
+        for (before, after) in [
+            (CallState::Connecting, CallState::Ringing),
+            (CallState::Disconnected, CallState::Disconnected),
+        ] {
+            let (engine, _peer) = offline_dialog(before).await;
+            drop(super::AnswerClaim {
+                engine: &engine,
+                call_id: 1,
+                armed: true,
+            });
+            assert_eq!(engine.calls.read()[&1].state, after);
+        }
+    }
+
     #[test]
     fn startup_deadline_survives_a_slow_answer_until_commit_or_rollback() {
         use std::time::Instant;
@@ -1416,7 +1468,7 @@ mod tests {
             call.state = CallState::Connecting;
             call.setup_deadline = Some(now);
             engine.calls.write().insert(1, call);
-            engine.expire_call_setups();
+            engine.service_call_setups(now);
             {
                 let mut calls = engine.calls.write();
                 let call = calls.get_mut(&1).unwrap();
@@ -1439,8 +1491,8 @@ mod tests {
                     assert_eq!(call.state, CallState::Ringing);
                 }
             }
-            engine.expire_call_setups();
-            engine.expire_call_setups();
+            engine.service_call_setups(now);
+            engine.service_call_setups(now);
             assert!(engine.calls.read()[&1].setup_deadline.is_none());
             if succeeds {
                 assert_eq!(engine.calls.read()[&1].state, CallState::Connected);

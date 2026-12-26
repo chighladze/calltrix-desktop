@@ -1,6 +1,7 @@
 mod audio_quality;
 mod capture_recovery;
 pub mod codec;
+mod device_open;
 mod device_selection;
 pub(crate) mod diagnostics;
 pub mod jitter;

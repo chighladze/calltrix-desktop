@@ -250,6 +250,8 @@ impl SipEngine {
         let mut calls = self.calls.write();
         calls.retain(|_, call| {
             call.termination.is_some()
+                || call.pending_answer.is_some()
+                || call.completed_acks.pending(Instant::now())
                 || call
                     .terminal_retention_until
                     .is_some_and(|until| Instant::now() < until)
@@ -262,6 +264,7 @@ impl SipEngine {
                     .iter()
                     .filter(|(_, call)| {
                         call.termination.is_none()
+                            && call.pending_answer.is_none()
                             && call_is_reclaimable(&call.state, call.history_recorded, true)
                     })
                     .min_by_key(|(_, call)| {
@@ -312,14 +315,14 @@ impl SipEngine {
     #[allow(dead_code)]
     pub fn stop(&self) {
         self.running.store(false, Ordering::SeqCst);
-        let mut calls = self.calls.write();
-        for (_, call) in calls.iter_mut() {
+        let mut calls = std::mem::take(&mut *self.calls.write());
+        for call in calls.values_mut() {
             if let Some(rtp) = call.rtp_session.take() {
                 rtp.stop();
             }
             Self::stop_video_session(call);
         }
-        calls.clear();
+        drop(calls);
         {
             let mut registrations = self.registered_accounts.write();
             for context in registrations.values() {

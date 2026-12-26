@@ -5,9 +5,10 @@ use tracing::{debug, info, warn};
 use crate::models::{CallActionSource, CallDirection, CallEndReason, CallProgressStage, CallState};
 
 use super::auth::compute_digest_auth;
+use super::call_control::ensure_complete_datagram_send;
 use super::parsing::{
     extract_header, extract_param, extract_sdp_connection, extract_single_header,
-    extract_tag_from_to,
+    extract_tag_from_to, extract_uri_from_contact, validated_tag,
 };
 use super::sdp::{
     answer_direction_is_compatible, build_active_video_mline, build_rejected_video_mline,
@@ -19,7 +20,7 @@ use super::sdp::{
 use super::transaction::generate_branch;
 use super::types::{
     established_call_state, established_state_name, is_late_invite_response_for_disconnected_call,
-    restore_local_invite_if_matches, LocalInviteOperation, LocalInvitePurpose, SipCall,
+    LocalInviteOperation, LocalInvitePurpose, SipCall,
 };
 use super::SipEngine;
 
@@ -165,6 +166,29 @@ pub(super) fn invite_auth_retry_contract(
     }
 }
 
+fn usable_contact(header: &str) -> bool {
+    if super::transfer::split_sip_header_list(header).len() != 1
+        || header.trim().starts_with(',')
+        || header.trim().ends_with(',')
+        || header.matches('<').count() != header.matches('>').count()
+        || header.matches('<').count() > 1
+    {
+        return false;
+    }
+    extract_uri_from_contact(header).is_some_and(|uri| {
+        super::transfer::validate_sip_uri(&uri).is_ok()
+            && !uri.contains(['<', '>'])
+            && uri[4..].split([';', '?']).next().is_some_and(|addr| {
+                !addr.is_empty() && !addr.ends_with('@') && !addr.starts_with('@')
+            })
+    })
+}
+
+fn provisional_permissions(established: bool, tx: bool, rx: bool) -> (bool, bool) {
+    // Initial ringback cannot authorize a microphone.
+    (established && tx, rx)
+}
+
 struct FinishHoldResponse<'a> {
     engine: &'a SipEngine,
     call_id: u32,
@@ -182,7 +206,41 @@ impl SipEngine {
     // ---------- INVITE Response ----------
 
     pub(super) fn handle_invite_response(&self, msg: &str, status: u16, src: SocketAddr) {
-        let call_id_h = extract_single_header(msg, "Call-ID").unwrap_or_default();
+        // A malformed response must not silence Timer A or drive a challenge.
+        let Some((_, body)) = msg.split_once("\r\n\r\n") else {
+            return;
+        };
+        let Some(to) = extract_single_header(msg, "To").filter(|to| !to.is_empty()) else {
+            return;
+        };
+        let Ok(to_tag) = validated_tag(to) else {
+            return;
+        };
+        let success = (200..300).contains(&status);
+        // A response with another MIME type still completes its transaction.
+        // Only a typed SDP body may negotiate or authorize media.
+        let sdp = extract_single_header(msg, "Content-Type")
+            .and_then(|value| value.split(';').next())
+            .filter(|mime| mime.trim().eq_ignore_ascii_case("application/sdp"))
+            .map(|_| body)
+            .filter(|body| !body.trim().is_empty());
+        if !(100..700).contains(&status)
+            || (status != 100 && to_tag.is_none())
+            || (success && !extract_single_header(msg, "Contact").is_some_and(usable_contact))
+            || (extract_header(msg, "Content-Length").is_some()
+                && extract_single_header(msg, "Content-Length")
+                    .and_then(|n| n.parse::<usize>().ok())
+                    != Some(body.len()))
+        {
+            return;
+        }
+        let (Some(call_id_h), Some(from)) = (
+            extract_single_header(msg, "Call-ID"),
+            extract_single_header(msg, "From"),
+        ) else {
+            return;
+        };
+        let from_tag = extract_tag_from_to(from);
         let response_invite_cseq = extract_single_header(msg, "CSeq").and_then(|header| {
             let mut parts = header.split_whitespace();
             let cseq = parts.next()?.parse::<u32>().ok()?;
@@ -192,8 +250,13 @@ impl SipEngine {
             warn!("[SIP] Ignoring INVITE response with malformed CSeq");
             return;
         };
-        let Some(response_branch) =
-            extract_header(msg, "Via").and_then(|via| extract_param(via, "branch"))
+        let Some(response_branch) = extract_single_header(msg, "Via")
+            .filter(|via| {
+                via.split_whitespace()
+                    .next()
+                    .is_some_and(|v| v.eq_ignore_ascii_case("SIP/2.0/UDP"))
+            })
+            .and_then(|via| extract_param(via, "branch"))
         else {
             debug!("[SIP] Dropped INVITE response without a Via branch");
             return;
@@ -209,12 +272,24 @@ impl SipEngine {
                 .iter()
                 .find(|(_, call)| {
                     call.call_id_header == call_id_h
+                        && call.local_tag == from_tag
+                        && (call.connected_at.is_none()
+                            || (status == 100 && to_tag.is_none())
+                            || to_tag.as_deref() == Some(call.remote_tag.as_str()))
+                        && !call.completed_acks.handled(response_invite_cseq)
                         && invite_response_matches(call, &response_key, src)
                 })
                 .map(|(id, _)| *id)
         };
 
         let Some(call_id) = our_call_id else {
+            self.replay_completed_ack(
+                msg,
+                status,
+                src,
+                response_invite_cseq,
+                &response_key.via_branch,
+            );
             debug!("[SIP] Dropped unmatched INVITE response");
             return;
         };
@@ -232,18 +307,17 @@ impl SipEngine {
             else {
                 return;
             };
-            if (100..200).contains(&status)
-                && call
-                    .local_invite
-                    .as_ref()
-                    .is_some_and(|op| op.attempt.final_response_status.is_none())
-            {
+            let Some(operation) = call.local_invite.as_mut() else {
+                return;
+            };
+            // The first correlated response ends Calling, including 100
+            // Trying and provisional responses without SDP. The overall
+            // setup deadline still bounds Proceeding.
+            operation.calling = None;
+            if status < 200 && operation.attempt.final_response_status.is_none() {
                 call.invite_provisional_received = true;
                 if call.state != CallState::Disconnected
-                    && call
-                        .local_invite
-                        .as_ref()
-                        .is_some_and(|op| op.purpose == LocalInvitePurpose::Initial)
+                    && operation.purpose == LocalInvitePurpose::Initial
                 {
                     call.report.mark_stage(CallProgressStage::Proceeding);
                 }
@@ -334,82 +408,72 @@ impl SipEngine {
                             }
                         }
                         // 183 Session Progress can carry early media SDP
-                        if let Some(sdp_start) = msg.find("\r\n\r\n") {
-                            let sdp = &msg[sdp_start + 4..];
-                            if !sdp.trim().is_empty() {
-                                let remote_offered_video = sdp_has_active_video_media(sdp);
-                                let remote_video_media =
-                                    parse_sdp_video_media_with_preferences(sdp);
-                                call.remote_offered_video = remote_offered_video;
-                                let current_settings =
-                                    self.get_current_settings().unwrap_or_default();
-                                call.negotiated_video_codec =
-                                    if call.local_video_enabled && remote_offered_video {
-                                        parse_sdp_video_codec_with_preferences(sdp)
-                                    } else {
-                                        None
-                                    };
-                                call.video_negotiated = call.negotiated_video_codec.is_some();
-                                self.ensure_video_session(
-                                    call,
-                                    &current_settings,
-                                    remote_video_media.map(|(addr, _)| addr),
+                        if let Some(sdp) = sdp {
+                            let remote_offered_video = sdp_has_active_video_media(sdp);
+                            let remote_video_media = parse_sdp_video_media_with_preferences(sdp);
+                            call.remote_offered_video = remote_offered_video;
+                            let current_settings = self.get_current_settings().unwrap_or_default();
+                            call.negotiated_video_codec =
+                                if call.local_video_enabled && remote_offered_video {
+                                    parse_sdp_video_codec_with_preferences(sdp)
+                                } else {
+                                    None
+                                };
+                            call.video_negotiated = call.negotiated_video_codec.is_some();
+                            self.ensure_video_session(
+                                call,
+                                &current_settings,
+                                remote_video_media.map(|(addr, _)| addr),
+                            );
+                            let offered_codecs = call
+                                .local_invite
+                                .as_ref()
+                                .map(|operation| operation.offered_codecs.clone())
+                                .unwrap_or_default();
+                            if let Some((addr, codec)) = parse_sdp_media_with_preferences(
+                                sdp,
+                                &extract_sdp_connection(sdp),
+                                &offered_codecs,
+                                false,
+                            ) {
+                                let remote_direction =
+                                    parse_sdp_direction(sdp).unwrap_or("sendrecv");
+                                let offer_direction = local_offer_direction(
+                                    call.pending_local_hold.unwrap_or(call.local_hold),
                                 );
-                                let offered_codecs = call
-                                    .local_invite
-                                    .as_ref()
-                                    .map(|operation| operation.offered_codecs.clone())
-                                    .unwrap_or_default();
-                                if let Some((addr, codec)) = parse_sdp_media_with_preferences(
-                                    sdp,
-                                    &extract_sdp_connection(sdp),
-                                    &offered_codecs,
-                                    false,
-                                ) {
-                                    let remote_direction =
-                                        parse_sdp_direction(sdp).unwrap_or("sendrecv");
-                                    let offer_direction = local_offer_direction(
-                                        call.pending_local_hold.unwrap_or(call.local_hold),
-                                    );
-                                    if answer_direction_is_compatible(
-                                        offer_direction,
+                                if answer_direction_is_compatible(offer_direction, remote_direction)
+                                {
+                                    let permissions = local_media_permissions_for_remote_direction(
                                         remote_direction,
-                                    ) {
-                                        let permissions =
-                                            local_media_permissions_for_remote_direction(
-                                                remote_direction,
-                                            )
-                                            .expect("parsed SDP direction is an RFC3264 token");
-                                        info!(
-                                            "[SIP] Early media negotiated, codec={}",
-                                            codec.name()
+                                    )
+                                    .expect("parsed SDP direction is an RFC3264 token");
+                                    info!("[SIP] Early media negotiated, codec={}", codec.name());
+                                    if let Some(rtp) = &call.rtp_session {
+                                        rtp.set_remote_addr(addr);
+                                        rtp.set_codec(codec);
+                                        let (tx, rx) = provisional_permissions(
+                                            was_established,
+                                            permissions.tx_enabled,
+                                            permissions.rx_enabled,
                                         );
-                                        if let Some(rtp) = &call.rtp_session {
-                                            rtp.set_remote_addr(addr);
-                                            rtp.set_codec(codec);
-                                            rtp.set_media_permissions(
-                                                permissions.tx_enabled,
-                                                permissions.rx_enabled,
-                                            );
-                                        }
-                                        // Provisional SDP may temporarily gate an
-                                        // established stream. Commit direction and
-                                        // remote hold only for initial early media;
-                                        // a failed re-INVITE must restore the last
-                                        // successful dialog negotiation.
-                                        if !was_established {
-                                            call.negotiated_codec = codec;
-                                            call.negotiated_remote_rtp_addr = Some(addr);
-                                            call.remote_media_direction = remote_direction;
-                                            call.remote_hold =
-                                                permissions.remote_places_call_on_hold;
-                                        }
-                                        has_early_media = true;
-                                    } else {
-                                        warn!(
+                                        rtp.set_media_permissions(tx, rx);
+                                    }
+                                    // Provisional SDP may temporarily gate an
+                                    // established stream. Commit direction and
+                                    // remote hold only for initial early media;
+                                    // a failed re-INVITE must restore the last
+                                    // successful dialog negotiation.
+                                    if !was_established {
+                                        call.negotiated_codec = codec;
+                                        call.negotiated_remote_rtp_addr = Some(addr);
+                                        call.remote_media_direction = remote_direction;
+                                        call.remote_hold = permissions.remote_places_call_on_hold;
+                                    }
+                                    has_early_media = true;
+                                } else {
+                                    warn!(
                                             "[SIP] Call {call_id}: ignoring 183 with incompatible answer direction {remote_direction} for {offer_direction} offer"
                                         );
-                                    }
                                 }
                             }
                         }
@@ -511,10 +575,6 @@ impl SipEngine {
                         call.route_set = super::transfer::dialog_route_set_from_response(msg);
                     }
 
-                    let sdp = msg
-                        .find("\r\n\r\n")
-                        .map(|sdp_start| &msg[sdp_start + 4..])
-                        .filter(|body| !body.trim().is_empty());
                     let remote_direction =
                         sdp.map(|body| parse_sdp_direction(body).unwrap_or("sendrecv"));
                     debug!(
@@ -647,8 +707,8 @@ impl SipEngine {
 
                 // Send ACK for the 401/407 first
                 let current_transaction = {
-                    let calls = self.calls.read();
-                    if let Some(call) = calls.get(&call_id) {
+                    let mut calls = self.calls.write();
+                    if let Some(call) = calls.get_mut(&call_id) {
                         self.send_invite_ack(call, msg, status, src, response_invite_cseq);
                         invite_response_matches(call, &response_key, src)
                     } else {
@@ -763,6 +823,7 @@ impl SipEngine {
     ) {
         let Some(socket) = &self.socket else { return };
         let current_settings = self.get_current_settings().unwrap_or_default();
+        let rport = self.via_rport_param();
         let advertise_telephone_event = should_advertise_telephone_event(&current_settings);
 
         let mut calls = self.calls.write();
@@ -816,12 +877,13 @@ impl SipEngine {
         let previous_local_invite = call.local_invite.clone();
 
         let established = call.connected_at.is_some();
-        let account = self
-            .registered_accounts
-            .read()
+        let registrations = self.registered_accounts.read();
+        let account = registrations
             .get(&call.account_id)
-            .map(|ctx| ctx.account.clone());
+            .filter(|ctx| ctx.authorizes_dialog(&call.registration_id, challenged_destination))
+            .map(|ctx| &ctx.account);
         let Some(account) = account else {
+            drop(registrations);
             let state = if established {
                 rollback_rejected_local_invite(call)
             } else {
@@ -836,11 +898,6 @@ impl SipEngine {
             return;
         };
 
-        let _domain = if account.domain.is_empty() {
-            &account.server
-        } else {
-            &account.domain
-        };
         let auth_user = if account.auth_id.is_empty() {
             &account.username
         } else {
@@ -851,6 +908,15 @@ impl SipEngine {
             // permissions. Authentication restarts the INVITE transaction
             // from the last committed dialog media state.
             restore_committed_remote_media(call);
+        } else {
+            if let Some(rtp) = &call.rtp_session {
+                rtp.set_media_permissions(false, false);
+            }
+            call.negotiated_remote_rtp_addr = None;
+            call.remote_tag.clear();
+            call.remote_hold = false;
+            call.remote_media_direction = "sendrecv";
+            call.state = CallState::Dialing;
         }
         let retry_contract = invite_auth_retry_contract(
             &challenged_request_uri,
@@ -869,6 +935,7 @@ impl SipEngine {
             &retry_contract.request_uri,
         );
         let Some(auth_line) = auth_response else {
+            drop(registrations);
             let state = if established {
                 rollback_rejected_local_invite(call)
             } else {
@@ -937,14 +1004,13 @@ impl SipEngine {
             .as_mut()
             .expect("validated local INVITE operation");
         operation.offered_codecs = offer_codecs;
-        let attempt_identity = operation.replace_attempt(
+        operation.replace_attempt(
             cseq,
             branch.clone(),
             request_uri.clone(),
             challenged_destination,
         );
         call.invite_provisional_received = false;
-        drop(calls);
 
         let authorization_header = if response_status == 407 {
             "Proxy-Authorization"
@@ -967,55 +1033,45 @@ impl SipEngine {
              User-Agent: Calltrix/0.1.0\r\n\
              Content-Length: {sdp_len}\r\n\r\n{sdp}",
             sdp_len = sdp.len(),
-            rport = self.via_rport_param(),
         );
 
-        let send_result = {
-            let mut calls = self.calls.write();
-            let Some(call) = calls.get_mut(&call_id).filter(|call| {
-                call.local_invite
-                    .as_ref()
-                    .is_some_and(|operation| operation.attempt.identity == attempt_identity)
-                    && call.state != CallState::Disconnected
-            }) else {
-                return;
-            };
-            if let Some(transaction) = call.hold_transaction.as_mut() {
-                transaction.restart(msg.clone(), dest, std::time::Instant::now());
-            }
-            socket.try_send_to(msg.as_bytes(), dest).and_then(|sent| {
-                if sent == msg.len() {
-                    Ok(sent)
-                } else {
-                    Err(std::io::ErrorKind::WriteZero.into())
+        // Keep this nonblocking send and the attempt replacement under the
+        // same lock. A racing CANCEL must never target an unsent attempt.
+        let now = std::time::Instant::now();
+        let send_result = if operation.purpose == LocalInvitePurpose::Initial {
+            operation.send_initial(socket, msg, now)
+        } else {
+            let result =
+                ensure_complete_datagram_send(socket.try_send_to(msg.as_bytes(), dest), msg.len());
+            if result.is_ok() {
+                if let Some(transaction) = call.hold_transaction.as_mut() {
+                    transaction.restart(msg, dest, now);
                 }
-            })
+            }
+            result
         };
+        drop(registrations);
         if let Err(error) = send_result {
             warn!("[SIP] Failed to send authenticated INVITE for call {call_id}: {error}");
-            let state = {
-                let mut calls = self.calls.write();
-                calls.get_mut(&call_id).and_then(|call| {
-                    if !restore_local_invite_if_matches(
-                        &mut call.local_invite,
-                        &attempt_identity,
-                        previous_local_invite,
-                    ) {
-                        return None;
-                    }
-                    if established {
-                        rollback_rejected_local_invite(call)
-                    } else {
-                        call.disconnect(CallEndReason::TransportFailure, None);
-                        Some("disconnected")
-                    }
-                })
+            call.local_invite = previous_local_invite;
+            let mut media = None;
+            let state = if established {
+                rollback_rejected_local_invite(call)
+            } else {
+                call.setup_deadline = None;
+                media = Some(call.detach_ended_media(CallEndReason::TransportFailure, None));
+                Some("disconnected")
             };
+            drop(calls);
             if let Some(state) = state {
                 self.emit_call_state(call_id, state);
             }
+            if let Some(media) = media {
+                media.stop();
+            }
             return;
         }
+        drop(calls);
         info!("[SIP] Re-sending INVITE with auth for call {call_id} (session_ver={session_ver})");
     }
 }
@@ -1029,6 +1085,28 @@ mod tests {
     use crate::models::CallState;
     use crate::rtp::codec::CodecType;
     use crate::sip::types::{LocalInviteOperation, LocalInvitePurpose};
+
+    #[test]
+    fn accepts_one_contact_with_a_quoted_display_name() {
+        assert!(super::usable_contact(
+            "\"Doe, Jane\" <sip:jane@example.invalid>"
+        ));
+        assert!(!super::usable_contact(
+            "<sip:alice@example.invalid>, <sip:bob@example.invalid>"
+        ));
+        assert!(!super::usable_contact("sip:"));
+        assert!(!super::usable_contact("*"));
+    }
+
+    #[test]
+    fn provisional_audio_never_opens_an_initial_microphone() {
+        for tx in [false, true] {
+            for rx in [false, true] {
+                assert_eq!(super::provisional_permissions(false, tx, rx), (false, rx));
+                assert_eq!(super::provisional_permissions(true, tx, rx), (tx, rx));
+            }
+        }
+    }
 
     #[test]
     fn non_200_success_is_claimed_once_and_stale_or_mixed_identity_is_rejected() {

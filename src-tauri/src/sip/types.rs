@@ -34,6 +34,12 @@ pub(super) struct SipCall {
     /// retransmissions must receive the same response without re-running call
     /// setup or changing dialog state.
     pub(super) last_incoming_invite_response: Option<CachedInviteResponse>,
+    /// Only the most recent overlapping transaction is retained. Its error
+    /// response must not displace the 200 still being retransmitted for ACK.
+    pub(super) last_rejected_invite_response: Option<CachedInviteResponse>,
+    pub(super) pending_answer: Option<super::answer::PendingAnswer>,
+    pub(super) completed_acks: super::completed_ack::CompletedAcks,
+    pub(super) answer_cancel: Option<tokio::sync::oneshot::Sender<()>>,
     /// Local user hold policy. This is deliberately independent from the
     /// remote SDP direction: either side may hold while the other one resumes.
     pub(super) local_hold: bool,
@@ -73,6 +79,8 @@ pub(super) struct SipCall {
     pub(super) connected_at: Option<String>,
     pub(super) history_recorded: bool,
     pub(super) account_id: String,
+    // Identity of the successful REGISTER that authorized this dialog.
+    pub(super) registration_id: String,
     /// Branch of the incoming initial INVITE server transaction. Local
     /// re-INVITEs must never overwrite this value because incoming CANCEL
     /// matching depends on it.
@@ -132,6 +140,9 @@ pub(super) struct LocalInviteOperation {
     pub(super) auth_attempts: u8,
     pub(super) offered_codecs: Vec<CodecType>,
     pub(super) attempt: LocalInviteAttempt,
+    /// Only the current initial INVITE in Calling keeps the exact wire
+    /// datagram. Retain its identity after that for CANCEL and late responses.
+    pub(super) calling: Option<super::outgoing_invite::CallingInvite>,
 }
 
 impl LocalInviteOperation {
@@ -146,6 +157,7 @@ impl LocalInviteOperation {
         Self {
             purpose,
             auth_attempts: 0,
+            calling: None,
             offered_codecs,
             attempt: LocalInviteAttempt {
                 identity: LocalInviteAttemptIdentity {
@@ -188,6 +200,7 @@ impl LocalInviteOperation {
             route_headers: self.attempt.identity.route_headers.clone(),
             destination,
         };
+        self.calling = None;
         self.attempt = LocalInviteAttempt {
             identity: identity.clone(),
             final_response_status: None,
@@ -258,6 +271,7 @@ pub(super) struct CachedInviteResponse {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub(super) struct InboundMessageTransactionKey {
+    pub(super) account_id: String,
     pub(super) source_ip: IpAddr,
     pub(super) via_branch: String,
     pub(super) call_id: String,
@@ -385,6 +399,7 @@ pub enum SipEvent {
     },
     IncomingMessage {
         message_id: String,
+        registration_id: String,
         remote_number: String,
         remote_name: String,
         content: String,

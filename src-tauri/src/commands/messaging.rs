@@ -4,44 +4,60 @@ use super::prelude::*;
 use crate::models;
 use crate::sip::validation::{normalize_dial_target, validate_message_content};
 
+fn dispatch_message(
+    state: &AppState,
+    account: &Account,
+    id: String,
+    remote_number: &str,
+    content: &str,
+) -> Result<String, String> {
+    let result = state
+        .sip
+        .send_message_with_id(remote_number, content, account, id.clone());
+    let status = if result.is_ok() { "sent" } else { "failed" };
+    if state.db.update_message_status(&id, status).is_err() {
+        // The datagram may have been accepted. Do not suggest a blind retry.
+        tracing::warn!("[APP] Unable to persist outgoing message status");
+    }
+    result
+}
+
 #[tauri::command]
 pub(crate) async fn send_message(
     state: State<'_, AppState>,
     mut payload: models::MessagePayload,
 ) -> Result<String, String> {
     validate_account_id(&payload.account_id)?;
+    let _command = state.account_command_lock.lock().await;
     payload.remote_number = normalize_dial_target(&payload.remote_number)?;
     validate_message_content(&payload.content)?;
     let account = state
         .settings
         .get_account(&payload.account_id)
         .ok_or_else(account_not_found_error)?;
-    let msg_id = state
-        .sip
-        .send_message(&payload.remote_number, &payload.content, &account)?;
-
-    // Save outgoing message to database
+    // Persist before dispatch so a loopback response always finds its row.
     let outgoing = models::Message {
-        id: msg_id.clone(),
-        thread_id: format!(
-            "thread_{}",
-            payload
-                .remote_number
-                .replace(|c: char| !c.is_alphanumeric(), "_")
-        ),
-        remote_number: payload.remote_number.clone(),
+        id: uuid::Uuid::new_v4().to_string(),
+        thread_id: crate::db::message_thread_id(&payload.account_id, &payload.remote_number),
+        remote_number: payload.remote_number,
         remote_name: String::new(),
         direction: models::MessageDirection::Outgoing,
-        content: payload.content.clone(),
+        content: payload.content,
         timestamp: crate::timestamps::now(),
-        status: models::MessageStatus::Sent,
-        account_id: payload.account_id.clone(),
+        status: models::MessageStatus::Pending,
+        account_id: payload.account_id,
     };
-    if let Err(e) = state.db.store_outgoing_message(&outgoing) {
-        tracing::warn!("[APP] Failed to save outgoing message: {e}");
-    }
-
-    Ok(msg_id)
+    state
+        .db
+        .store_outgoing_message(&outgoing)
+        .map_err(|_| "Message could not be saved and was not sent".to_string())?;
+    dispatch_message(
+        &state,
+        &account,
+        outgoing.id,
+        &outgoing.remote_number,
+        &outgoing.content,
+    )
 }
 
 #[tauri::command]
@@ -94,19 +110,26 @@ pub(crate) async fn retry_message(
     account_id: String,
 ) -> Result<String, String> {
     validate_account_id(&account_id)?;
-    let remote_number = normalize_dial_target(&remote_number)?;
+    let _command = state.account_command_lock.lock().await;
+    if uuid::Uuid::parse_str(&message_id).is_err()
+        || normalize_dial_target(&remote_number)? != remote_number
+    {
+        return Err("Invalid message retry request".to_string());
+    }
     validate_message_content(&content)?;
     let account = state
         .settings
         .get_account(&account_id)
         .ok_or_else(account_not_found_error)?;
 
-    let new_msg_id = state.sip.send_message(&remote_number, &content, &account)?;
-
-    // Update old message status to delivered (it was resent), store new ID mapping
-    let _ = state.db.update_message_status(&message_id, "sent");
-
-    Ok(new_msg_id)
+    if !state
+        .db
+        .claim_message_retry(&message_id, &account_id, &remote_number, &content)
+        .map_err(|_| "Unable to verify the saved message".to_string())?
+    {
+        return Err("This message can no longer be retried. Refresh the conversation.".to_string());
+    }
+    dispatch_message(&state, &account, message_id, &remote_number, &content)
 }
 
 #[tauri::command]

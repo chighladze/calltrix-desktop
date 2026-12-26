@@ -59,6 +59,15 @@ pub(super) struct RegistrationContext {
     pub(super) last_keep_alive_at: Instant,
 }
 
+impl RegistrationContext {
+    pub(super) fn authorizes_dialog(&self, registration_id: &str, peer: SocketAddr) -> bool {
+        self.registered
+            && !self.pending_unregister
+            && self.call_id_header == registration_id
+            && self.server_addr == Some(peer)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct RegisterTransactionKey {
     account_id: String,
@@ -694,19 +703,16 @@ impl SipEngine {
     pub(super) fn ensure_account_registered_with_current_configuration(
         &self,
         account: &Account,
-    ) -> Result<(), String> {
-        let matches_current_binding = self
-            .registered_accounts
+    ) -> Result<(String, SocketAddr), String> {
+        self.registered_accounts
             .read()
             .get(&account.id)
-            .is_some_and(|context| {
+            .filter(|context| {
                 context.registered
                     && !context.pending_unregister
                     && registration_account_matches(&context.account, account)
-            });
-
-        matches_current_binding
-            .then_some(())
+            })
+            .and_then(|context| Some((context.call_id_header.clone(), context.server_addr?)))
             .ok_or_else(|| CURRENT_ACCOUNT_NOT_REGISTERED_ERROR.to_string())
     }
 
@@ -2144,6 +2150,22 @@ mod tests {
             account.server
         );
         engine.stop();
+    }
+
+    #[test]
+    fn dialog_auth_is_bound_to_one_registration_and_peer_even_after_account_reuse() {
+        let mut context = provisional_context("original", "branch");
+        context.registered = true;
+        let peer = context.server_addr.unwrap();
+        assert!(context.authorizes_dialog("original", peer));
+        assert!(!context.authorizes_dialog("original", "127.0.0.1:5099".parse().unwrap()));
+        context.pending_unregister = true;
+        assert!(!context.authorizes_dialog("original", peer));
+        context.pending_unregister = false;
+        context.call_id_header = "replacement".to_string();
+        assert!(!context.authorizes_dialog("original", peer));
+        context.registered = false;
+        assert!(!context.authorizes_dialog("replacement", peer));
     }
 
     #[test]
