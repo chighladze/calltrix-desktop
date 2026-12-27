@@ -395,7 +395,7 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "webrtc-srtp",
- "windows-sys 0.59.0",
+ "windows-sys 0.101.0",
  "zeroize",
 ]
 
