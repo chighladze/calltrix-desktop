@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cargoTreeArgs } from './cargo-tree.mjs';
 import { assertVersions, versionEntries } from './release-candidate.mjs';
 
 const windows = 'x86_64-pc-windows-msvc';
@@ -100,8 +101,8 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const { channel, target } = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')).calltrixRelease;
   const lock = readFileSync(path.join(root, 'src-tauri/Cargo.lock'), 'utf8');
   const report = JSON.parse(cargo(['audit', '--json', '--file', 'Cargo.lock']));
-  const tree = edges => cargo(['tree', '--locked', '--all-features', '--target', windows, '--edges', edges,
-    '--prefix', 'none', '--format', '{p}|{f}']);
+  const tree = edges => cargo(cargoTreeArgs('--locked', '--all-features', '--target', windows, '--edges', edges,
+    '--prefix', 'none', '--format', '{p}|{f}'));
   const reviewedWarnings = verifyAudit(report, { version, channel, target },
     tree('normal,build,dev'), tree('normal,no-proc-macro'), lock);
   console.log('Reviewed RustSec warnings for Windows x64 ' + version + ' ' + channel, reviewedWarnings);

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { verifyAudit } from './audit-windows.mjs';
+import { cargoTreeArgs } from './cargo-tree.mjs';
 
 const tree = 'calltrix v0.1.0 (example)|default\ntauri v2.12.5|\nrusqlite v0.41.1|\nwindows-sys v0.59.0|\ntauri-build v2.7.4|';
 const scope = { version: '0.1.0', channel: 'alpha', target: 'x86_64-pc-windows-msvc' };
@@ -18,6 +19,13 @@ function warning(id, name, version, kind = 'unmaintained') {
 }
 const check = (data, build = tree, runtime = tree) => verifyAudit(data, scope, build, runtime, lock);
 const chrono = warning('RUSTSEC-2026-0543', 'chrono', '0.4.43');
+
+test('Cargo tree disables forced CI colors and preserves plain repeated dependencies', () => {
+  const flags = ['--locked', '--target', scope.target, '--format', '{p}|{f}'];
+  assert.deepEqual(cargoTreeArgs(...flags), ['tree', '--color', 'never', ...flags]);
+  assert.equal(check(chrono, tree + '\nwindows-sys v0.59.0|std (*)').length, 1);
+  assert.throws(() => check(chrono, tree + '\nwindows-sys v0.59.0|std \x1b[33m(*)\x1b[39m'), /format/);
+});
 
 test('refuse regressions to the pre-upgrade tao and unmaintained Unicode packages', () => {
   for (const issue of [

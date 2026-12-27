@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cargoTreeArgs } from './cargo-tree.mjs';
 
 const target = 'x86_64-pc-windows-msvc';
 const supplements = fileURLToPath(new URL('notices/', import.meta.url));
@@ -80,7 +81,8 @@ export function validateRustSource({ name, version, source, manifest_path }) {
 function rustPackages() {
   const cargo = (...args) => execFileSync('cargo', [...args, '--manifest-path', 'src-tauri/Cargo.toml',
     '--locked', '--offline'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  const tree = cargo('tree', '--target', target, '--edges', 'normal,no-proc-macro', '--prefix', 'none', '--format', '{p}');
+  const tree = cargo(...cargoTreeArgs('--target', target, '--edges', 'normal,no-proc-macro',
+    '--prefix', 'none', '--format', '{p}'));
   const runtime = new Set(tree.trim().split(/\r?\n/).slice(1).map(line => line.replace(/ \(\*\)$/, '')));
   const { packages } = JSON.parse(cargo('metadata', '--filter-platform', target, '--format-version', '1'));
   const result = [];
