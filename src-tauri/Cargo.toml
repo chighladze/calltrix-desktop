@@ -44,7 +44,7 @@ cpal = "0.15"
 ringbuf = "0.5.2"
 
 # RTP
-rand = "0.8"
+rand = "0.10"
 hickory-resolver = "0.26"
 tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12"] }
 rustls-platform-verifier = "0.7.1"

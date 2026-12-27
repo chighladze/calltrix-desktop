@@ -374,7 +374,7 @@ dependencies = [
  "keyring",
  "md-5",
  "parking_lot",
- "rand 0.8.8",
+ "rand 0.10.2",
  "rcgen",
  "ringbuf",
  "rusqlite",
