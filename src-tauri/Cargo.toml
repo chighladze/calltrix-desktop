@@ -29,7 +29,7 @@ tracing-appender = "0.2"
 uuid = { version = "1", features = ["v4", "serde"] }
 jiff = "0.2.40"
 parking_lot = "0.12"
-directories = "5"
+directories = "6"
 keyring = { version = "3", features = ["windows-native", "apple-native", "linux-native"] }
 
 # SIP Digest Auth
