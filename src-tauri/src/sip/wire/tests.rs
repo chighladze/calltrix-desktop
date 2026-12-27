@@ -48,6 +48,28 @@ async fn socket() -> SipSocket {
     UdpSocket::bind("127.0.0.1:0").await.unwrap().into()
 }
 
+// Windows may reserve a port for one protocol only. Bind the UDP downgrade
+// probe first, then keep both sockets open on the same loopback address.
+pub(in crate::sip) async fn tls_peer_with_udp_probe() -> io::Result<(TcpListener, UdpSocket)> {
+    let mut retries = 16;
+    loop {
+        let probe = UdpSocket::bind("127.0.0.1:0").await?;
+        match TcpListener::bind(probe.local_addr()?).await {
+            Ok(listener) => return Ok((listener, probe)),
+            Err(error)
+                if retries > 0
+                    && matches!(
+                        error.kind(),
+                        io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied
+                    ) =>
+            {
+                retries -= 1;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+}
+
 #[tokio::test]
 async fn trusted_flow_routes_replies_and_cannot_be_reused_after_close() {
     let wire = socket().await;
@@ -149,9 +171,8 @@ async fn trusted_flow_routes_replies_and_cannot_be_reused_after_close() {
 async fn untrusted_or_wrong_hostname_never_exposes_a_flow_or_downgrades() {
     for (trusted, name) in [(false, "pbx.invalid"), (true, "other.invalid")] {
         let wire = socket().await;
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let (listener, plain) = tls_peer_with_udp_probe().await.unwrap();
         let peer = listener.local_addr().unwrap();
-        let plain = UdpSocket::bind(peer).await.unwrap();
         let (acceptor, config) = test_pair(trusted);
         let server = async {
             let (socket, _) = listener.accept().await.unwrap();
@@ -166,9 +187,10 @@ async fn untrusted_or_wrong_hostname_never_exposes_a_flow_or_downgrades() {
         assert!(message.contains("TLS") && message.contains("certificate"));
         assert!(!message.contains(name));
         assert!(wire.tls_flows().is_empty());
-        assert_eq!(
-            plain.try_recv_from(&mut [0; 64]).unwrap_err().kind(),
-            io::ErrorKind::WouldBlock
+        assert!(
+            timeout(Duration::from_millis(100), plain.recv(&mut [0; 64]))
+                .await
+                .is_err()
         );
     }
 }

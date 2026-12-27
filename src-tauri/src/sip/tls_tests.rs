@@ -42,14 +42,9 @@ async fn eof_during_unregister_blocks_other_identities_until_expiry_but_allows_r
 type Peer = BufReader<TlsStream<TcpStream>>;
 
 async fn test_endpoint(
+    listener: &TcpListener,
     trust: bool,
-) -> (
-    Arc<SipEngine>,
-    Account,
-    TcpListener,
-    tokio_rustls::TlsAcceptor,
-) {
-    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+) -> (Arc<SipEngine>, Account, tokio_rustls::TlsAcceptor) {
     let mut account =
         inbound::tests::context("1001", "pbx.example", "127.0.0.1", false, false).account;
     account.server = "127.0.0.1".into();
@@ -62,7 +57,7 @@ async fn test_endpoint(
     socket.set_test_client_config(config);
     let mut engine = SipEngine::without_transport_for_test();
     engine.socket = Some(Arc::new(socket));
-    (Arc::new(engine), account, listener, acceptor)
+    (Arc::new(engine), account, acceptor)
 }
 
 async fn read_packet(peer: &mut Peer) -> String {
@@ -116,7 +111,8 @@ fn incoming(secure: bool) -> String {
 
 #[tokio::test]
 async fn tls_register_challenge_required_srtp_and_connection_loss() {
-    let (engine, account, listener, acceptor) = test_endpoint(true).await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let (engine, account, acceptor) = test_endpoint(&listener, true).await;
     let task = tokio::spawn(engine.clone().recv_loop());
     let accept = async {
         let (tcp, endpoint) = listener.accept().await.unwrap();
@@ -171,10 +167,8 @@ async fn tls_register_challenge_required_srtp_and_connection_loss() {
 
 #[tokio::test]
 async fn certificate_failure_stops_registration_without_udp_retry() {
-    let (engine, account, listener, acceptor) = test_endpoint(false).await;
-    let plain = UdpSocket::bind(listener.local_addr().unwrap())
-        .await
-        .unwrap();
+    let (listener, plain) = wire::tests::tls_peer_with_udp_probe().await.unwrap();
+    let (engine, account, acceptor) = test_endpoint(&listener, false).await;
     let stopped = AtomicBool::new(false);
     let (result, _) = timeout(WAIT, async {
         tokio::join!(engine.register_account(&account, &stopped), async {
