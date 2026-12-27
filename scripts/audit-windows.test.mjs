@@ -27,12 +27,15 @@ test('refuse regressions to the pre-upgrade tao and unmaintained Unicode package
     warning('RUSTSEC-2025-0080', 'unic-common', '0.9.0'),
     warning('RUSTSEC-2025-0100', 'unic-ucd-ident', '0.9.0'),
     warning('RUSTSEC-2025-0098', 'unic-ucd-version', '0.9.0'),
+    warning('RUSTSEC-2026-0371', 'zbus_names', '4.3.1'),
+    warning('RUSTSEC-2026-0370', 'zvariant', '5.9.2'),
+    warning('RUSTSEC-2026-0372', 'zvariant_derive', '5.9.2'),
   ]) assert.throws(() => check(issue), /Unreviewed/);
 });
 
 test('accept only reviewed lockfile versions without Windows build or runtime edges', () => {
   assert.equal(check(chrono).length, 1);
-  for (const pkg of ['chrono', 'zbus_names', 'zvariant', 'zvariant_derive']) {
+  for (const pkg of ['chrono', 'zbus', 'zbus_names', 'zvariant', 'zvariant_derive']) {
     const contaminated = tree + '\n' + pkg + ' v1.2.3|';
     assert.throws(() => check(chrono, contaminated), /Excluded/);
     assert.throws(() => check(chrono, tree, contaminated), /Excluded/);

@@ -92,4 +92,5 @@ codegen-units = 1
 opt-level = 2
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
-tauri-plugin-single-instance = "2"
+# Upstream 2.x still requires zbus 5 on Linux. See the vendored README.
+tauri-plugin-single-instance = { version = "=2.4.3", path = "vendor/tauri-plugin-single-instance" }

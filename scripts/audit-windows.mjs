@@ -15,13 +15,9 @@ const reviewed = new Map([
   ['RUSTSEC-2025-0057', 'fxhash 0.2.1'],
 ]);
 
-// These must stay out of all Windows dependency graphs, including build
-// scripts and proc macros. chrono is retained by a weak serde_with edge.
+// A weak serde_with edge retains chrono in the lockfile only.
 const lockOnly = new Map([
   ['RUSTSEC-2026-0543', 'chrono 0.4.43'],
-  ['RUSTSEC-2026-0371', 'zbus_names 4.3.1'],
-  ['RUSTSEC-2026-0370', 'zvariant 5.9.2'],
-  ['RUSTSEC-2026-0372', 'zvariant_derive 5.9.2'],
 ]);
 
 export function verifyAudit(report, scope, build, runtime, lock) {
@@ -66,7 +62,7 @@ export function verifyAudit(report, scope, build, runtime, lock) {
   });
   const all = graphs.flat();
   const excluded = new Set([...lockOnly.values()].map(value => value.split(' ')[0]));
-  excluded.add('glib');
+  for (const name of ['glib', 'zbus', 'zbus_names', 'zvariant', 'zvariant_derive']) excluded.add(name);
   if (all.some(dep => excluded.has(dep.name))) throw Error('Excluded dependency present in Windows build');
   const legacyRand = dep => dep.name === 'rand' && dep.version === '0.7.3';
   if (graphs[1].some(legacyRand) || all.some(dep => legacyRand(dep) && dep.features.includes('log'))) {

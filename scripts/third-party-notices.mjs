@@ -52,6 +52,31 @@ function npmPackages() {
   return result;
 }
 
+const instanceDir = fileURLToPath(new URL('../src-tauri/vendor/tauri-plugin-single-instance', import.meta.url));
+const instanceId = 'tauri-plugin-single-instance v2.4.3';
+
+// Path crates have no registry checksum in Cargo.lock. Pin the reviewed source,
+// metadata and licenses as one tree, including the Linux D-Bus compatibility patch.
+export function vendorDigest(dir) {
+  const entries = readdirSync(dir, { recursive: true, withFileTypes: true })
+    .filter(entry => !entry.isDirectory()).map(entry => {
+      if (!entry.isFile()) throw new Error('Unexpected link in vendored plugin.');
+      const file = path.join(entry.parentPath, entry.name);
+      return [path.relative(dir, file).split(path.sep).join('/'), sha256(readFileSync(file))];
+    }).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
+  return sha256(JSON.stringify(entries));
+}
+
+export function validateRustSource({ name, version, source, manifest_path }) {
+  if (source === 'registry+https://github.com/rust-lang/crates.io-index') return;
+  const expected = path.join(instanceDir, 'Cargo.toml');
+  if (source !== null || name + ' v' + version !== instanceId ||
+      manifest_path !== expected || realpathSync(expected) !== expected ||
+      vendorDigest(instanceDir) !== '56073a0ac49b494e570b4285f46c54685c1966ff9d136c1af62599bbaea3da7a') {
+    throw new Error('Review the non-registry Rust source before generating public notices.');
+  }
+}
+
 function rustPackages() {
   const cargo = (...args) => execFileSync('cargo', [...args, '--manifest-path', 'src-tauri/Cargo.toml',
     '--locked', '--offline'], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
@@ -60,10 +85,10 @@ function rustPackages() {
   const { packages } = JSON.parse(cargo('metadata', '--filter-platform', target, '--format-version', '1'));
   const result = [];
   for (const { name, version, license, source, manifest_path } of packages) {
-    if (!runtime.delete(name + ' v' + version)) continue;
-    if (source !== 'registry+https://github.com/rust-lang/crates.io-index') {
-      throw new Error('Review the non-registry Rust source before generating public notices.');
-    }
+    const id = name + ' v' + version;
+    const key = source === null ? id + ' (' + path.dirname(manifest_path) + ')' : id;
+    if (!runtime.delete(key)) continue;
+    validateRustSource({ name, version, source, manifest_path });
     result.push({ id: 'cargo ' + name + '@' + version, name, version, license, dir: path.dirname(manifest_path) });
   }
   if (runtime.size || !result.length) throw new Error('Unmatched packages in the Windows Cargo dependency tree.');
@@ -149,7 +174,9 @@ export function renderNotices(packages, version) {
     if (!pkg.license || !Object.keys(files).some(name => name !== 'Source notice')) {
       throw new Error('Missing license for ' + pkg.id);
     }
-    const source = pkg.id.startsWith('cargo ')
+    const source = pkg.dir === instanceDir
+      ? 'Calltrix source: src-tauri/vendor/tauri-plugin-single-instance (Linux D-Bus patch)'
+      : pkg.id.startsWith('cargo ')
       ? 'https://crates.io/api/v1/crates/' + pkg.name + '/' + pkg.version + '/download'
       : 'https://www.npmjs.com/package/' + pkg.name + '/v/' + pkg.version;
     const entries = Object.entries(files).map(([name, ref]) => name + ' [' + ref + ']');

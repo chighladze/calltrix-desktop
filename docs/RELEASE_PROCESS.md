@@ -57,6 +57,14 @@ The channel and target are explicit in `package.json` under
 `calltrixRelease`. Review any change to those fields, the application
 version or the dependency policy before starting another release.
 
+The Linux notification and single-instance plugins resolve to zbus 6.9.0
+to address [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724.html).
+The Windows graphs must stay free of zbus. The
+[vendored single-instance plugin](../src-tauri/vendor/tauri-plugin-single-instance/README.md)
+has a source digest in the notices check. Review any change to that directory,
+including the upstream licenses, before updating its digest. Return to the
+registry package when a compatible release uses the fixed D-Bus dependency.
+
 The audit reads the full lockfile with no advisory exclusions. The following
 unmaintained dependencies may be present in the lockfile only. Each must
 be absent from both the Windows build and application dependency trees.
@@ -64,9 +72,6 @@ be absent from both the Windows build and application dependency trees.
 | Advisory | Locked version | Reason |
 | --- | --- | --- |
 | [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html) | chrono 0.4.43 | Optional serde_with dependency. The application uses Jiff. |
-| [RUSTSEC-2026-0371](https://rustsec.org/advisories/RUSTSEC-2026-0371.html) | zbus_names 4.3.1 | Linux D-Bus dependency |
-| [RUSTSEC-2026-0370](https://rustsec.org/advisories/RUSTSEC-2026-0370.html) | zvariant 5.9.2 | Linux D-Bus dependency |
-| [RUSTSEC-2026-0372](https://rustsec.org/advisories/RUSTSEC-2026-0372.html) | zvariant_derive 5.9.2 | Linux D-Bus dependency |
 
 Maintenance warnings for fxhash and proc-macro-error are restricted to
 reviewed versions. The glib warning requires its absence from the Windows

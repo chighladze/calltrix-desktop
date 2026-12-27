@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { renderNotices, shippedNpmEntries } from './third-party-notices.mjs';
+import { renderNotices, shippedNpmEntries, validateRustSource, vendorDigest } from './third-party-notices.mjs';
 
 test('include the shipped CSS reset and preload helper, excluding tooling and nested copies', () => {
   const packages = {
@@ -27,6 +27,24 @@ function fixture(t, name) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   return { name, dir, id: 'npm ' + name + '@1.0.0', version: '1.0.0', license: 'MIT' };
 }
+
+test('only the reviewed single-instance source is accepted outside crates.io', (t) => {
+  const plugin = { name: 'tauri-plugin-single-instance', version: '2.4.3', source: null,
+    manifest_path: path.resolve('src-tauri/vendor/tauri-plugin-single-instance/Cargo.toml') };
+  validateRustSource(plugin);
+  for (const change of [{ name: 'other' }, { version: '2.4.4' }, { source: 'git+file:///local' },
+    { manifest_path: path.resolve('src-tauri/Cargo.toml') }]) {
+    assert.throws(() => validateRustSource({ ...plugin, ...change }), /non-registry/);
+  }
+  const { dir } = fixture(t, 'vendor');
+  writeFileSync(path.join(dir, 'file'), 'original');
+  const initial = vendorDigest(dir);
+  writeFileSync(path.join(dir, 'file'), 'changed');
+  assert.notEqual(vendorDigest(dir), initial);
+  writeFileSync(path.join(dir, 'file'), 'original');
+  writeFileSync(path.join(dir, 'extra'), 'original');
+  assert.notEqual(vendorDigest(dir), initial);
+});
 
 test('notices are deterministic, deduplicate shared terms and preserve individual credits', (t) => {
   const first = fixture(t, 'first');

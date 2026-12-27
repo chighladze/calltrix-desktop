@@ -43,8 +43,8 @@ cargo bitflags@1.3.2  |  MIT/Apache-2.0
   https://crates.io/api/v1/crates/bitflags/1.3.2/download
   LICENSE-APACHE [N001], LICENSE-MIT [N013], Source notice [N014]
 
-cargo bitflags@2.11.0  |  MIT OR Apache-2.0
-  https://crates.io/api/v1/crates/bitflags/2.11.0/download
+cargo bitflags@2.13.2  |  MIT OR Apache-2.0
+  https://crates.io/api/v1/crates/bitflags/2.13.2/download
   LICENSE-APACHE [N001], LICENSE-MIT [N013], Source notice [N014]
 
 cargo block-buffer@0.10.4  |  MIT OR Apache-2.0
@@ -187,10 +187,6 @@ cargo fallible-streaming-iterator@0.1.9  |  MIT/Apache-2.0
   https://crates.io/api/v1/crates/fallible-streaming-iterator/0.1.9/download
   LICENSE-APACHE [N031], LICENSE-MIT [N046]
 
-cargo fastrand@2.3.0  |  Apache-2.0 OR MIT
-  https://crates.io/api/v1/crates/fastrand/2.3.0/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N011]
-
 cargo fnv@1.0.7  |  Apache-2.0 / MIT
   https://crates.io/api/v1/crates/fnv/1.0.7/download
   LICENSE-APACHE [N001], LICENSE-MIT [N047]
@@ -207,17 +203,13 @@ cargo futures-channel@0.3.32  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/futures-channel/0.3.32/download
   LICENSE-APACHE [N051], LICENSE-MIT [N052]
 
-cargo futures-core@0.3.32  |  MIT OR Apache-2.0
-  https://crates.io/api/v1/crates/futures-core/0.3.32/download
+cargo futures-core@0.3.34  |  MIT OR Apache-2.0
+  https://crates.io/api/v1/crates/futures-core/0.3.34/download
   LICENSE-APACHE [N051], LICENSE-MIT [N052]
 
-cargo futures-io@0.3.32  |  MIT OR Apache-2.0
-  https://crates.io/api/v1/crates/futures-io/0.3.32/download
+cargo futures-io@0.3.34  |  MIT OR Apache-2.0
+  https://crates.io/api/v1/crates/futures-io/0.3.34/download
   LICENSE-APACHE [N051], LICENSE-MIT [N052]
-
-cargo futures-lite@2.6.1  |  Apache-2.0 OR MIT
-  https://crates.io/api/v1/crates/futures-lite/2.6.1/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N011], LICENSE-THIRD-PARTY [N053]
 
 cargo futures-task@0.3.32  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/futures-task/0.3.32/download
@@ -229,23 +221,23 @@ cargo futures-util@0.3.32  |  MIT OR Apache-2.0
 
 cargo generic-array@0.14.7  |  MIT
   https://crates.io/api/v1/crates/generic-array/0.14.7/download
-  LICENSE [N054]
+  LICENSE [N053]
 
 cargo getrandom@0.2.17  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/getrandom/0.2.17/download
-  LICENSE-APACHE [N055], LICENSE-MIT [N056]
+  LICENSE-APACHE [N054], LICENSE-MIT [N055]
 
 cargo getrandom@0.3.4  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/getrandom/0.3.4/download
-  LICENSE-APACHE [N055], LICENSE-MIT [N057]
+  LICENSE-APACHE [N054], LICENSE-MIT [N056]
 
 cargo getrandom@0.4.1  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/getrandom/0.4.1/download
-  LICENSE-APACHE [N055], LICENSE-MIT [N058]
+  LICENSE-APACHE [N054], LICENSE-MIT [N057]
 
 cargo ghash@0.5.1  |  Apache-2.0 OR MIT
   https://crates.io/api/v1/crates/ghash/0.5.1/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N059]
+  LICENSE-APACHE [N001], LICENSE-MIT [N058]
 
 cargo glob@0.3.3  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/glob/0.3.3/download
@@ -253,31 +245,31 @@ cargo glob@0.3.3  |  MIT OR Apache-2.0
 
 cargo hashbrown@0.16.1  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/hashbrown/0.16.1/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N060]
+  LICENSE-APACHE [N001], LICENSE-MIT [N059]
 
 cargo hashbrown@0.17.2  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/hashbrown/0.17.2/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N060]
+  LICENSE-APACHE [N001], LICENSE-MIT [N059]
 
 cargo hashlink@0.12.3  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/hashlink/0.12.3/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N061]
+  LICENSE-APACHE [N001], LICENSE-MIT [N060]
 
 cargo heck@0.5.0  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/heck/0.5.0/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N062]
+  LICENSE-APACHE [N001], LICENSE-MIT [N061]
 
 cargo hickory-net@0.26.4  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/hickory-net/0.26.4/download
-  LICENSE-APACHE [N063], LICENSE-MIT [N064]
+  LICENSE-APACHE [N062], LICENSE-MIT [N063]
 
 cargo hickory-proto@0.26.4  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/hickory-proto/0.26.4/download
-  LICENSE-APACHE [N063], LICENSE-MIT [N064], Source notice [N065]
+  LICENSE-APACHE [N062], LICENSE-MIT [N063], Source notice [N064]
 
 cargo hickory-resolver@0.26.4  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/hickory-resolver/0.26.4/download
-  LICENSE-APACHE [N063], LICENSE-MIT [N064], Source notice [N066]
+  LICENSE-APACHE [N062], LICENSE-MIT [N063], Source notice [N065]
 
 cargo hmac@0.12.1  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/hmac/0.12.1/download
@@ -285,63 +277,63 @@ cargo hmac@0.12.1  |  MIT OR Apache-2.0
 
 cargo http@1.4.0  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/http/1.4.0/download
-  LICENSE-APACHE [N067], LICENSE-MIT [N068]
+  LICENSE-APACHE [N066], LICENSE-MIT [N067]
 
 cargo icu_collections@2.1.1  |  Unicode-3.0
   https://crates.io/api/v1/crates/icu_collections/2.1.1/download
-  LICENSE [N069]
+  LICENSE [N068]
 
 cargo icu_locale_core@2.1.1  |  Unicode-3.0
   https://crates.io/api/v1/crates/icu_locale_core/2.1.1/download
-  LICENSE [N069]
+  LICENSE [N068]
 
 cargo icu_normalizer@2.1.1  |  Unicode-3.0
   https://crates.io/api/v1/crates/icu_normalizer/2.1.1/download
-  LICENSE [N069]
+  LICENSE [N068]
 
 cargo icu_normalizer_data@2.1.1  |  Unicode-3.0
   https://crates.io/api/v1/crates/icu_normalizer_data/2.1.1/download
-  LICENSE [N069]
+  LICENSE [N068]
 
 cargo icu_properties@2.1.2  |  Unicode-3.0
   https://crates.io/api/v1/crates/icu_properties/2.1.2/download
-  LICENSE [N069]
+  LICENSE [N068]
 
 cargo icu_properties_data@2.1.2  |  Unicode-3.0
   https://crates.io/api/v1/crates/icu_properties_data/2.1.2/download
-  LICENSE [N069]
+  LICENSE [N068]
 
 cargo icu_provider@2.1.1  |  Unicode-3.0
   https://crates.io/api/v1/crates/icu_provider/2.1.1/download
-  LICENSE [N069]
+  LICENSE [N068]
 
 cargo idna@1.1.0  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/idna/1.1.0/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N070], Source notice [N071]
+  LICENSE-APACHE [N001], LICENSE-MIT [N069], Source notice [N070]
 
 cargo idna_adapter@1.2.1  |  Apache-2.0 OR MIT
   https://crates.io/api/v1/crates/idna_adapter/1.2.1/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N072], Source notice [N073]
+  LICENSE-APACHE [N001], LICENSE-MIT [N071], Source notice [N072]
 
 cargo indexmap@2.13.0  |  Apache-2.0 OR MIT
   https://crates.io/api/v1/crates/indexmap/2.13.0/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N074]
+  LICENSE-APACHE [N001], LICENSE-MIT [N073]
 
 cargo infer@0.22.0  |  MIT
   https://crates.io/api/v1/crates/infer/0.22.0/download
-  LICENSE [N075]
+  LICENSE [N074]
 
 cargo inout@0.1.4  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/inout/0.1.4/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N076]
+  LICENSE-APACHE [N001], LICENSE-MIT [N075]
 
 cargo ipconfig@0.3.2  |  MIT/Apache-2.0
   https://crates.io/api/v1/crates/ipconfig/0.3.2/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N077]
+  LICENSE-APACHE [N001], LICENSE-MIT [N076]
 
 cargo ipnet@2.11.0  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/ipnet/2.11.0/download
-  LICENSE-APACHE [N078], LICENSE-MIT [N079]
+  LICENSE-APACHE [N077], LICENSE-MIT [N078]
 
 cargo itoa@1.0.17  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/itoa/1.0.17/download
@@ -365,51 +357,51 @@ cargo jiff@0.2.40  |  Unlicense OR MIT
 
 cargo json-patch@4.2.0  |  MIT/Apache-2.0
   https://crates.io/api/v1/crates/json-patch/4.2.0/download
-  LICENSE-APACHE [N031], LICENSE-MIT [N080]
+  LICENSE-APACHE [N031], LICENSE-MIT [N079]
 
 cargo jsonptr@0.7.1  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/jsonptr/0.7.1/download
-  LICENSE-APACHE [N081], LICENSE-MIT [N082]
+  LICENSE-APACHE [N080], LICENSE-MIT [N081]
 
 cargo keyboard-types@0.8.3  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/keyboard-types/0.8.3/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N083]
+  LICENSE-APACHE [N001], LICENSE-MIT [N082]
 
 cargo keyring@3.6.3  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/keyring/3.6.3/download
-  LICENSE-APACHE [N084], LICENSE-MIT [N085]
+  LICENSE-APACHE [N083], LICENSE-MIT [N084]
 
 cargo lazy_static@1.5.0  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/lazy_static/1.5.0/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N086], Source notice [N087]
+  LICENSE-APACHE [N001], LICENSE-MIT [N085], Source notice [N086]
 
 cargo libc@0.2.191  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/libc/0.2.191/download
-  LICENSE-APACHE [N010], LICENSE-MIT [N088]
+  LICENSE-APACHE [N010], LICENSE-MIT [N087]
 
 cargo libsqlite3-sys@0.39.1  |  MIT
   https://crates.io/api/v1/crates/libsqlite3-sys/0.39.1/download
-  LICENSE [N089], SQLite 3.54.1 [N090]
+  LICENSE [N088], SQLite 3.54.1 [N089]
 
 cargo litemap@0.8.1  |  Unicode-3.0
   https://crates.io/api/v1/crates/litemap/0.8.1/download
-  LICENSE [N069]
+  LICENSE [N068]
 
 cargo lock_api@0.4.14  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/lock_api/0.4.14/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N091], Source notice [N092]
+  LICENSE-APACHE [N001], LICENSE-MIT [N090], Source notice [N091]
 
 cargo log@0.4.29  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/log/0.4.29/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N013], Source notice [N093]
+  LICENSE-APACHE [N001], LICENSE-MIT [N013], Source notice [N092]
 
 cargo matchers@0.2.0  |  MIT
   https://crates.io/api/v1/crates/matchers/0.2.0/download
-  LICENSE [N094]
+  LICENSE [N093]
 
 cargo md-5@0.10.6  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/md-5/0.10.6/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N095]
+  LICENSE-APACHE [N001], LICENSE-MIT [N094]
 
 cargo memchr@2.8.0  |  Unlicense OR MIT
   https://crates.io/api/v1/crates/memchr/2.8.0/download
@@ -417,35 +409,35 @@ cargo memchr@2.8.0  |  Unlicense OR MIT
 
 cargo mime@0.3.17  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/mime/0.3.17/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N096]
+  LICENSE-APACHE [N001], LICENSE-MIT [N095]
 
 cargo mio@1.2.4  |  MIT
   https://crates.io/api/v1/crates/mio/1.2.4/download
-  LICENSE [N097]
+  LICENSE [N096]
 
 cargo moka@0.12.15  |  (MIT OR Apache-2.0) AND Apache-2.0
   https://crates.io/api/v1/crates/moka/0.12.15/download
-  LICENSE-APACHE [N098], LICENSE-MIT [N099], NOTICE [N100]
+  LICENSE-APACHE [N097], LICENSE-MIT [N098], NOTICE [N099]
 
 cargo muda@0.20.0  |  Apache-2.0 OR MIT
   https://crates.io/api/v1/crates/muda/0.20.0/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N101], LICENSE.spdx [N102], Source notice [N103]
+  LICENSE-APACHE [N001], LICENSE-MIT [N100], LICENSE.spdx [N101], Source notice [N102]
 
-cargo notify-rust@4.12.0  |  MIT/Apache-2.0
-  https://crates.io/api/v1/crates/notify-rust/4.12.0/download
-  LICENSE-Apache [N031], LICENSE-MIT [N104]
+cargo notify-rust@4.19.1  |  MIT OR Apache-2.0
+  https://crates.io/api/v1/crates/notify-rust/4.19.1/download
+  LICENSE-Apache [N031], LICENSE-MIT [N103]
 
 cargo nu-ansi-term@0.50.3  |  MIT
   https://crates.io/api/v1/crates/nu-ansi-term/0.50.3/download
-  LICENSE [N105]
+  LICENSE [N104]
 
 cargo num-conv@0.2.0  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/num-conv/0.2.0/download
-  LICENSE-Apache [N106], LICENSE-MIT [N107]
+  LICENSE-Apache [N105], LICENSE-MIT [N106]
 
 cargo num-traits@0.2.19  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/num-traits/0.2.19/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N013], Source notice [N108]
+  LICENSE-APACHE [N001], LICENSE-MIT [N013], Source notice [N107]
 
 cargo once_cell@1.21.3  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/once_cell/1.21.3/download
@@ -453,35 +445,31 @@ cargo once_cell@1.21.3  |  MIT OR Apache-2.0
 
 cargo opaque-debug@0.3.1  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/opaque-debug/0.3.1/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N109]
+  LICENSE-APACHE [N001], LICENSE-MIT [N108]
 
 cargo option-ext@0.2.0  |  MPL-2.0
   https://crates.io/api/v1/crates/option-ext/0.2.0/download
-  LICENSE.txt [N110]
-
-cargo parking@2.2.1  |  Apache-2.0 OR MIT
-  https://crates.io/api/v1/crates/parking/2.2.1/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N011], LICENSE-THIRD-PARTY [N111]
+  LICENSE.txt [N109]
 
 cargo parking_lot@0.12.5  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/parking_lot/0.12.5/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N091], Source notice [N112]
+  LICENSE-APACHE [N001], LICENSE-MIT [N090], Source notice [N110]
 
 cargo parking_lot_core@0.9.12  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/parking_lot_core/0.9.12/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N091], Source notice [N112]
+  LICENSE-APACHE [N001], LICENSE-MIT [N090], Source notice [N110]
 
 cargo percent-encoding@2.3.2  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/percent-encoding/2.3.2/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N070], Source notice [N050]
+  LICENSE-APACHE [N001], LICENSE-MIT [N069], Source notice [N050]
 
 cargo phf@0.13.1  |  MIT
   https://crates.io/api/v1/crates/phf/0.13.1/download
-  LICENSE [N113]
+  LICENSE [N111]
 
 cargo phf_shared@0.13.1  |  MIT
   https://crates.io/api/v1/crates/phf_shared/0.13.1/download
-  LICENSE [N113]
+  LICENSE [N111]
 
 cargo pin-project-lite@0.2.19  |  Apache-2.0 OR MIT
   https://crates.io/api/v1/crates/pin-project-lite/0.2.19/download
@@ -489,11 +477,11 @@ cargo pin-project-lite@0.2.19  |  Apache-2.0 OR MIT
 
 cargo plist@1.10.0  |  MIT
   https://crates.io/api/v1/crates/plist/1.10.0/download
-  LICENCE [N114]
+  LICENCE [N112]
 
 cargo polyval@0.6.2  |  Apache-2.0 OR MIT
   https://crates.io/api/v1/crates/polyval/0.6.2/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N115]
+  LICENSE-APACHE [N001], LICENSE-MIT [N113]
 
 cargo portable-atomic@1.13.1  |  Apache-2.0 OR MIT
   https://crates.io/api/v1/crates/portable-atomic/1.13.1/download
@@ -501,59 +489,59 @@ cargo portable-atomic@1.13.1  |  Apache-2.0 OR MIT
 
 cargo potential_utf@0.1.4  |  Unicode-3.0
   https://crates.io/api/v1/crates/potential_utf/0.1.4/download
-  LICENSE [N069]
+  LICENSE [N068]
 
 cargo powerfmt@0.2.0  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/powerfmt/0.2.0/download
-  LICENSE-Apache [N116], LICENSE-MIT [N117]
+  LICENSE-Apache [N114], LICENSE-MIT [N115]
 
 cargo ppv-lite86@0.2.21  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/ppv-lite86/0.2.21/download
-  LICENSE-APACHE [N118], LICENSE-MIT [N119]
+  LICENSE-APACHE [N116], LICENSE-MIT [N117]
 
 cargo prefix-trie@0.10.2  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/prefix-trie/0.10.2/download
-  LICENSE-APACHE [N078], LICENSE-MIT [N120], NOTICE-THIRD-PARTY.md [N121]
+  LICENSE-APACHE [N077], LICENSE-MIT [N118], NOTICE-THIRD-PARTY.md [N119]
 
 cargo quick-xml@0.41.0  |  MIT
   https://crates.io/api/v1/crates/quick-xml/0.41.0/download
-  LICENSE-MIT.md [N122]
+  LICENSE-MIT.md [N120]
 
 cargo rand@0.10.2  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/rand/0.10.2/download
-  COPYRIGHT [N123], LICENSE-APACHE [N124], LICENSE-MIT [N125], Source notice [N126]
+  COPYRIGHT [N121], LICENSE-APACHE [N122], LICENSE-MIT [N123], Source notice [N124]
 
 cargo rand@0.8.8  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/rand/0.8.8/download
-  COPYRIGHT [N123], LICENSE-APACHE [N124], LICENSE-MIT [N125], Source notice [N126]
+  COPYRIGHT [N121], LICENSE-APACHE [N122], LICENSE-MIT [N123], Source notice [N124]
 
 cargo rand@0.9.5  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/rand/0.9.5/download
-  COPYRIGHT [N123], LICENSE-APACHE [N124], LICENSE-MIT [N125], Source notice [N126]
+  COPYRIGHT [N121], LICENSE-APACHE [N122], LICENSE-MIT [N123], Source notice [N124]
 
 cargo rand_chacha@0.3.1  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/rand_chacha/0.3.1/download
-  COPYRIGHT [N123], LICENSE-APACHE [N055], LICENSE-MIT [N125], Source notice [N127]
+  COPYRIGHT [N121], LICENSE-APACHE [N054], LICENSE-MIT [N123], Source notice [N125]
 
 cargo rand_chacha@0.9.0  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/rand_chacha/0.9.0/download
-  COPYRIGHT [N123], LICENSE-APACHE [N124], LICENSE-MIT [N125], Source notice [N127]
+  COPYRIGHT [N121], LICENSE-APACHE [N122], LICENSE-MIT [N123], Source notice [N125]
 
 cargo rand_core@0.10.1  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/rand_core/0.10.1/download
-  COPYRIGHT [N128], LICENSE-APACHE [N129], LICENSE-MIT [N130]
+  COPYRIGHT [N126], LICENSE-APACHE [N127], LICENSE-MIT [N128]
 
 cargo rand_core@0.6.4  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/rand_core/0.6.4/download
-  COPYRIGHT [N123], LICENSE-APACHE [N129], LICENSE-MIT [N125], Source notice [N131]
+  COPYRIGHT [N121], LICENSE-APACHE [N127], LICENSE-MIT [N123], Source notice [N129]
 
 cargo rand_core@0.9.5  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/rand_core/0.9.5/download
-  COPYRIGHT [N123], LICENSE-APACHE [N129], LICENSE-MIT [N125], Source notice [N131]
+  COPYRIGHT [N121], LICENSE-APACHE [N127], LICENSE-MIT [N123], Source notice [N129]
 
 cargo raw-window-handle@0.6.2  |  MIT OR Apache-2.0 OR Zlib
   https://crates.io/api/v1/crates/raw-window-handle/0.6.2/download
-  LICENSE-APACHE.md [N010], LICENSE-MIT.md [N132], LICENSE-ZLIB.md [N133]
+  LICENSE-APACHE.md [N010], LICENSE-MIT.md [N130], LICENSE-ZLIB.md [N131]
 
 cargo regex-automata@0.4.14  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/regex-automata/0.4.14/download
@@ -561,7 +549,7 @@ cargo regex-automata@0.4.14  |  MIT OR Apache-2.0
 
 cargo regex-syntax@0.8.9  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/regex-syntax/0.8.9/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N013], src/unicode_tables/LICENSE-UNICODE [N134]
+  LICENSE-APACHE [N001], LICENSE-MIT [N013], src/unicode_tables/LICENSE-UNICODE [N132]
 
 cargo regex@1.12.3  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/regex/1.12.3/download
@@ -569,55 +557,55 @@ cargo regex@1.12.3  |  MIT OR Apache-2.0
 
 cargo resolv-conf@0.7.6  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/resolv-conf/0.7.6/download
-  LICENSE-APACHE [N031], LICENSE-MIT [N135]
+  LICENSE-APACHE [N031], LICENSE-MIT [N133]
 
 cargo rfd@0.16.0  |  MIT
   https://crates.io/api/v1/crates/rfd/0.16.0/download
-  LICENSE [N136]
+  LICENSE [N134]
 
 cargo ring@0.17.14  |  Apache-2.0 AND ISC
   https://crates.io/api/v1/crates/ring/0.17.14/download
-  LICENSE [N137], LICENSE-BoringSSL [N138], LICENSE-other-bits [N139], Source notice [N140]
+  LICENSE [N135], LICENSE-BoringSSL [N136], LICENSE-other-bits [N137], Source notice [N138]
 
 cargo ringbuf@0.5.3  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/ringbuf/0.5.3/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N141]
+  LICENSE-APACHE [N001], LICENSE-MIT [N139]
 
 cargo rtcp@0.17.5  |  MIT/Apache-2.0
   https://crates.io/api/v1/crates/rtcp/0.17.5/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N142]
+  LICENSE-APACHE [N001], LICENSE-MIT [N140]
 
 cargo rtp@0.17.5  |  MIT/Apache-2.0
   https://crates.io/api/v1/crates/rtp/0.17.5/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N142]
+  LICENSE-APACHE [N001], LICENSE-MIT [N140]
 
 cargo rusqlite@0.41.1  |  MIT
   https://crates.io/api/v1/crates/rusqlite/0.41.1/download
-  LICENSE [N089]
+  LICENSE [N088]
 
 cargo rustls-pki-types@1.16.0  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/rustls-pki-types/1.16.0/download
-  LICENSE-APACHE [N143], LICENSE-MIT [N144]
+  LICENSE-APACHE [N141], LICENSE-MIT [N142]
 
 cargo rustls-platform-verifier@0.7.1  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/rustls-platform-verifier/0.7.1/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N145]
+  LICENSE-APACHE [N001], LICENSE-MIT [N143]
 
 cargo rustls-webpki@0.103.17  |  ISC
   https://crates.io/api/v1/crates/rustls-webpki/0.103.17/download
-  LICENSE [N146], Source notice [N147]
+  LICENSE [N144], Source notice [N145]
 
 cargo rustls@0.23.49  |  Apache-2.0 OR ISC OR MIT
   https://crates.io/api/v1/crates/rustls/0.23.49/download
-  LICENSE-APACHE [N001], LICENSE-ISC [N148], LICENSE-MIT [N149]
+  LICENSE-APACHE [N001], LICENSE-ISC [N146], LICENSE-MIT [N147]
 
 cargo same-file@1.0.6  |  Unlicense/MIT
   https://crates.io/api/v1/crates/same-file/1.0.6/download
-  COPYING [N005], LICENSE-MIT [N150], UNLICENSE [N007]
+  COPYING [N005], LICENSE-MIT [N148], UNLICENSE [N007]
 
 cargo scopeguard@1.2.0  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/scopeguard/1.2.0/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N151]
+  LICENSE-APACHE [N001], LICENSE-MIT [N149]
 
 cargo semver@1.0.28  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/semver/1.0.28/download
@@ -641,7 +629,7 @@ cargo serde_json@1.0.157  |  MIT OR Apache-2.0
 
 cargo serde_spanned@1.1.3  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/serde_spanned/1.1.3/download
-  LICENSE-APACHE [N152], LICENSE-MIT [N153]
+  LICENSE-APACHE [N150], LICENSE-MIT [N151]
 
 cargo serde_with@3.16.1  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/serde_with/3.16.1/download
@@ -649,95 +637,95 @@ cargo serde_with@3.16.1  |  MIT OR Apache-2.0
 
 cargo serialize-to-javascript@0.1.2  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/serialize-to-javascript/0.1.2/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N154]
+  LICENSE-APACHE [N001], LICENSE-MIT [N152]
 
 cargo sha1@0.10.7  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/sha1/0.10.7/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N095]
+  LICENSE-APACHE [N001], LICENSE-MIT [N094]
 
 cargo sha2@0.10.9  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/sha2/0.10.9/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N095]
+  LICENSE-APACHE [N001], LICENSE-MIT [N094]
 
 cargo sharded-slab@0.1.7  |  MIT
   https://crates.io/api/v1/crates/sharded-slab/0.1.7/download
-  LICENSE [N094]
+  LICENSE [N093]
 
 cargo siphasher@1.0.2  |  MIT/Apache-2.0
   https://crates.io/api/v1/crates/siphasher/1.0.2/download
-  COPYING [N155], MIT terms [N011], Apache 2.0 terms [N010]
+  COPYING [N153], MIT terms [N011], Apache 2.0 terms [N010]
 
 cargo slab@0.4.12  |  MIT
   https://crates.io/api/v1/crates/slab/0.4.12/download
-  LICENSE [N156]
+  LICENSE [N154]
 
 cargo smallvec@1.16.6  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/smallvec/1.16.6/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N157]
+  LICENSE-APACHE [N001], LICENSE-MIT [N155]
 
 cargo socket2@0.5.10  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/socket2/0.5.10/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N021], Source notice [N158]
+  LICENSE-APACHE [N001], LICENSE-MIT [N021], Source notice [N156]
 
 cargo socket2@0.6.5  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/socket2/0.6.5/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N021], Source notice [N158]
+  LICENSE-APACHE [N001], LICENSE-MIT [N021], Source notice [N156]
 
 cargo softbuffer@0.4.8  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/softbuffer/0.4.8/download
-  LICENSE-APACHE [N159], LICENSE-MIT [N160]
+  LICENSE-APACHE [N157], LICENSE-MIT [N158]
 
 cargo stable_deref_trait@1.2.1  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/stable_deref_trait/1.2.1/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N161], Source notice [N162]
+  LICENSE-APACHE [N001], LICENSE-MIT [N159], Source notice [N160]
 
 cargo subtle@2.6.1  |  BSD-3-Clause
   https://crates.io/api/v1/crates/subtle/2.6.1/download
-  LICENSE [N163]
+  LICENSE [N161]
 
 cargo tagptr@0.2.0  |  MIT/Apache-2.0
   https://crates.io/api/v1/crates/tagptr/0.2.0/download
-  LICENSE-APACHE [N164], LICENSE-MIT [N165], Apache 2.0 terms [N010]
+  LICENSE-APACHE [N162], LICENSE-MIT [N163], Apache 2.0 terms [N010]
 
 cargo tao@0.37.2  |  Apache-2.0
   https://crates.io/api/v1/crates/tao/0.37.2/download
-  LICENSE [N031], LICENSE.spdx [N166], Source notice [N167]
+  LICENSE [N031], LICENSE.spdx [N164], Source notice [N165]
 
 cargo tauri-plugin-dialog@2.6.0  |  Apache-2.0 OR MIT
   https://crates.io/api/v1/crates/tauri-plugin-dialog/2.6.0/download
-  LICENSE.spdx [N168], LICENSE_APACHE-2.0 [N010], LICENSE_MIT [N169], Source notice [N170]
+  LICENSE.spdx [N166], LICENSE_APACHE-2.0 [N010], LICENSE_MIT [N167], Source notice [N168]
 
 cargo tauri-plugin-fs@2.4.5  |  Apache-2.0 OR MIT
   https://crates.io/api/v1/crates/tauri-plugin-fs/2.4.5/download
-  LICENSE.spdx [N168], LICENSE_APACHE-2.0 [N010], LICENSE_MIT [N169], Source notice [N170]
+  LICENSE.spdx [N166], LICENSE_APACHE-2.0 [N010], LICENSE_MIT [N167], Source notice [N168]
 
 cargo tauri-plugin-notification@2.3.3  |  Apache-2.0 OR MIT
   https://crates.io/api/v1/crates/tauri-plugin-notification/2.3.3/download
-  LICENSE.spdx [N168], LICENSE_APACHE-2.0 [N010], LICENSE_MIT [N169], Source notice [N170]
+  LICENSE.spdx [N166], LICENSE_APACHE-2.0 [N010], LICENSE_MIT [N167], Source notice [N168]
 
 cargo tauri-plugin-single-instance@2.4.3  |  Apache-2.0 OR MIT
-  https://crates.io/api/v1/crates/tauri-plugin-single-instance/2.4.3/download
-  LICENSE.spdx [N168], LICENSE_APACHE-2.0 [N010], LICENSE_MIT [N171], Source notice [N170]
+  Calltrix source: src-tauri/vendor/tauri-plugin-single-instance (Linux D-Bus patch)
+  LICENSE.spdx [N166], LICENSE_APACHE-2.0 [N010], LICENSE_MIT [N169], Source notice [N168]
 
 cargo tauri-runtime-wry@2.12.3  |  Apache-2.0 OR MIT
   https://crates.io/api/v1/crates/tauri-runtime-wry/2.12.3/download
-  LICENSE-APACHE-2.0 [N010], LICENSE-MIT [N169], Source notice [N172]
+  LICENSE-APACHE-2.0 [N010], LICENSE-MIT [N167], Source notice [N170]
 
 cargo tauri-runtime@2.12.2  |  Apache-2.0 OR MIT
   https://crates.io/api/v1/crates/tauri-runtime/2.12.2/download
-  LICENSE-APACHE-2.0 [N010], LICENSE-MIT [N169], Source notice [N172]
+  LICENSE-APACHE-2.0 [N010], LICENSE-MIT [N167], Source notice [N170]
 
 cargo tauri-utils@2.10.2  |  Apache-2.0 OR MIT
   https://crates.io/api/v1/crates/tauri-utils/2.10.2/download
-  LICENSE-APACHE-2.0 [N010], LICENSE-MIT [N169], Source notice [N172]
+  LICENSE-APACHE-2.0 [N010], LICENSE-MIT [N167], Source notice [N170]
 
-cargo tauri-winrt-notification@0.7.3  |  MIT OR Apache-2.0
-  https://crates.io/api/v1/crates/tauri-winrt-notification/0.7.3/download
-  LICENSE.spdx [N173], LICENSE_APACHE-2.0 [N010], LICENSE_MIT [N169], Source notice [N174]
+cargo tauri-winrt-notification@0.8.1  |  MIT OR Apache-2.0
+  https://crates.io/api/v1/crates/tauri-winrt-notification/0.8.1/download
+  LICENSE.spdx [N171], LICENSE_APACHE-2.0 [N010], LICENSE_MIT [N167], Source notice [N172]
 
 cargo tauri@2.12.5  |  Apache-2.0 OR MIT
   https://crates.io/api/v1/crates/tauri/2.12.5/download
-  LICENSE-APACHE-2.0 [N010], LICENSE-MIT [N169], Source notice [N172]
+  LICENSE-APACHE-2.0 [N010], LICENSE-MIT [N167], Source notice [N170]
 
 cargo thiserror@1.0.69  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/thiserror/1.0.69/download
@@ -749,71 +737,71 @@ cargo thiserror@2.0.21  |  MIT OR Apache-2.0
 
 cargo thread_local@1.1.9  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/thread_local/1.1.9/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N091], Source notice [N175]
+  LICENSE-APACHE [N001], LICENSE-MIT [N090], Source notice [N173]
 
 cargo time-core@0.1.8  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/time-core/0.1.8/download
-  LICENSE-Apache [N010], LICENSE-MIT [N176]
+  LICENSE-Apache [N010], LICENSE-MIT [N174]
 
 cargo time@0.3.47  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/time/0.3.47/download
-  LICENSE-Apache [N010], LICENSE-MIT [N176]
+  LICENSE-Apache [N010], LICENSE-MIT [N174]
 
 cargo tinystr@0.8.2  |  Unicode-3.0
   https://crates.io/api/v1/crates/tinystr/0.8.2/download
-  LICENSE [N069]
+  LICENSE [N068]
 
 cargo tinyvec@1.10.0  |  Zlib OR Apache-2.0 OR MIT
   https://crates.io/api/v1/crates/tinyvec/1.10.0/download
-  LICENSE-APACHE.md [N001], LICENSE-MIT.md [N011], LICENSE-ZLIB.md [N177]
+  LICENSE-APACHE.md [N001], LICENSE-MIT.md [N011], LICENSE-ZLIB.md [N175]
 
 cargo tinyvec_macros@0.1.1  |  MIT OR Apache-2.0 OR Zlib
   https://crates.io/api/v1/crates/tinyvec_macros/0.1.1/download
-  LICENSE-APACHE.md [N178], LICENSE-MIT.md [N179], LICENSE-ZLIB.md [N180]
+  LICENSE-APACHE.md [N176], LICENSE-MIT.md [N177], LICENSE-ZLIB.md [N178]
 
 cargo tokio-rustls@0.26.6  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/tokio-rustls/0.26.6/download
-  LICENSE-APACHE [N181], LICENSE-MIT [N182]
+  LICENSE-APACHE [N179], LICENSE-MIT [N180]
 
 cargo tokio@1.54.1  |  MIT
   https://crates.io/api/v1/crates/tokio/1.54.1/download
-  LICENSE [N183]
+  LICENSE [N181]
 
 cargo toml@1.2.1+spec-1.1.0  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/toml/1.2.1+spec-1.1.0/download
-  LICENSE-APACHE [N152], LICENSE-MIT [N153]
+  LICENSE-APACHE [N150], LICENSE-MIT [N151]
 
 cargo toml_datetime@1.1.3+spec-1.1.0  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/toml_datetime/1.1.3+spec-1.1.0/download
-  LICENSE-APACHE [N152], LICENSE-MIT [N153]
+  LICENSE-APACHE [N150], LICENSE-MIT [N151]
 
 cargo toml_parser@1.1.5+spec-1.1.0  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/toml_parser/1.1.5+spec-1.1.0/download
-  LICENSE-APACHE [N152], LICENSE-MIT [N153]
+  LICENSE-APACHE [N150], LICENSE-MIT [N151]
 
 cargo toml_writer@1.2.0+spec-1.1.0  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/toml_writer/1.2.0+spec-1.1.0/download
-  LICENSE-APACHE [N152], LICENSE-MIT [N153]
+  LICENSE-APACHE [N150], LICENSE-MIT [N151]
 
 cargo tracing-appender@0.2.4  |  MIT
   https://crates.io/api/v1/crates/tracing-appender/0.2.4/download
-  LICENSE [N184]
+  LICENSE [N182]
 
 cargo tracing-core@0.1.36  |  MIT
   https://crates.io/api/v1/crates/tracing-core/0.1.36/download
-  LICENSE [N184], src/spin/LICENSE [N185]
+  LICENSE [N182], src/spin/LICENSE [N183]
 
 cargo tracing-log@0.2.0  |  MIT
   https://crates.io/api/v1/crates/tracing-log/0.2.0/download
-  LICENSE [N184]
+  LICENSE [N182]
 
 cargo tracing-subscriber@0.3.22  |  MIT
   https://crates.io/api/v1/crates/tracing-subscriber/0.3.22/download
-  LICENSE [N184]
+  LICENSE [N182]
 
 cargo tracing@0.1.44  |  MIT
   https://crates.io/api/v1/crates/tracing/0.1.44/download
-  LICENSE [N184]
+  LICENSE [N182]
 
 cargo typeid@1.0.3  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/typeid/1.0.3/download
@@ -821,35 +809,35 @@ cargo typeid@1.0.3  |  MIT OR Apache-2.0
 
 cargo typenum@1.19.0  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/typenum/1.19.0/download
-  LICENSE [N186], LICENSE-APACHE [N187], LICENSE-MIT [N188]
+  LICENSE [N184], LICENSE-APACHE [N185], LICENSE-MIT [N186]
 
 cargo unicode-segmentation@1.12.0  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/unicode-segmentation/1.12.0/download
-  COPYRIGHT [N189], LICENSE-APACHE [N001], LICENSE-MIT [N062], Source notice [N190]
+  COPYRIGHT [N187], LICENSE-APACHE [N001], LICENSE-MIT [N061], Source notice [N188]
 
 cargo universal-hash@0.5.1  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/universal-hash/0.5.1/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N191]
+  LICENSE-APACHE [N001], LICENSE-MIT [N189]
 
 cargo untrusted@0.9.0  |  ISC
   https://crates.io/api/v1/crates/untrusted/0.9.0/download
-  LICENSE.txt [N192], Source notice [N193]
+  LICENSE.txt [N190], Source notice [N191]
 
 cargo url@2.5.9  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/url/2.5.9/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N070], Source notice [N194]
+  LICENSE-APACHE [N001], LICENSE-MIT [N069], Source notice [N192]
 
 cargo urlpattern@0.6.0  |  MIT
   https://crates.io/api/v1/crates/urlpattern/0.6.0/download
-  LICENSE [N195], Source notice [N196]
+  LICENSE [N193], Source notice [N194]
 
 cargo utf8_iter@1.0.4  |  Apache-2.0 OR MIT
   https://crates.io/api/v1/crates/utf8_iter/1.0.4/download
-  COPYRIGHT [N197], LICENSE-APACHE [N001], LICENSE-MIT [N198], Source notice [N199]
+  COPYRIGHT [N195], LICENSE-APACHE [N001], LICENSE-MIT [N196], Source notice [N197]
 
 cargo uuid@1.21.0  |  Apache-2.0 OR MIT
   https://crates.io/api/v1/crates/uuid/1.21.0/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N200], Source notice [N201]
+  LICENSE-APACHE [N001], LICENSE-MIT [N198], Source notice [N199]
 
 cargo walkdir@2.5.0  |  Unlicense/MIT
   https://crates.io/api/v1/crates/walkdir/2.5.0/download
@@ -857,171 +845,135 @@ cargo walkdir@2.5.0  |  Unlicense/MIT
 
 cargo web-time@1.1.0  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/web-time/1.1.0/download
-  LICENSE-APACHE [N202], LICENSE-MIT [N203]
+  LICENSE-APACHE [N200], LICENSE-MIT [N201]
 
 cargo webrtc-srtp@0.17.5  |  MIT/Apache-2.0
   https://crates.io/api/v1/crates/webrtc-srtp/0.17.5/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N142]
+  LICENSE-APACHE [N001], LICENSE-MIT [N140]
 
 cargo webrtc-util@0.17.5  |  MIT/Apache-2.0
   https://crates.io/api/v1/crates/webrtc-util/0.17.5/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N142]
+  LICENSE-APACHE [N001], LICENSE-MIT [N140]
 
 cargo webview2-com-sys@0.39.1  |  MIT
   https://crates.io/api/v1/crates/webview2-com-sys/0.39.1/download
-  Upstream webview2-rs.txt [N204], Microsoft WebView2 SDK [N205]
+  Upstream webview2-rs.txt [N202], Microsoft WebView2 SDK [N203]
 
 cargo webview2-com@0.39.1  |  MIT
   https://crates.io/api/v1/crates/webview2-com/0.39.1/download
-  Upstream webview2-rs.txt [N204]
+  Upstream webview2-rs.txt [N202]
 
 cargo widestring@1.2.1  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/widestring/1.2.1/download
-  LICENSE-APACHE [N010], LICENSE-MIT [N206]
+  LICENSE-APACHE [N010], LICENSE-MIT [N204]
 
 cargo winapi-util@0.1.11  |  Unlicense OR MIT
   https://crates.io/api/v1/crates/winapi-util/0.1.11/download
-  COPYING [N005], LICENSE-MIT [N150], UNLICENSE [N007]
+  COPYING [N005], LICENSE-MIT [N148], UNLICENSE [N007]
 
 cargo winapi@0.3.9  |  MIT/Apache-2.0
   https://crates.io/api/v1/crates/winapi/0.3.9/download
-  LICENSE-APACHE [N031], LICENSE-MIT [N207]
+  LICENSE-APACHE [N031], LICENSE-MIT [N205]
 
 cargo window-vibrancy@0.8.1  |  Apache-2.0 OR MIT
   https://crates.io/api/v1/crates/window-vibrancy/0.8.1/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N208], LICENSE.spdx [N209], Source notice [N210]
-
-cargo windows-collections@0.2.0  |  MIT OR Apache-2.0
-  https://crates.io/api/v1/crates/windows-collections/0.2.0/download
-  license-apache-2.0 [N211], license-mit [N212]
+  LICENSE-APACHE [N001], LICENSE-MIT [N206], LICENSE.spdx [N207], Source notice [N208]
 
 cargo windows-collections@0.3.2  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows-collections/0.3.2/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo windows-core@0.54.0  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows-core/0.54.0/download
-  license-apache-2.0 [N211], license-mit [N212]
-
-cargo windows-core@0.61.2  |  MIT OR Apache-2.0
-  https://crates.io/api/v1/crates/windows-core/0.61.2/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo windows-core@0.62.2  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows-core/0.62.2/download
-  license-apache-2.0 [N211], license-mit [N212]
-
-cargo windows-future@0.2.1  |  MIT OR Apache-2.0
-  https://crates.io/api/v1/crates/windows-future/0.2.1/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo windows-future@0.3.2  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows-future/0.3.2/download
-  license-apache-2.0 [N211], license-mit [N212]
-
-cargo windows-link@0.1.3  |  MIT OR Apache-2.0
-  https://crates.io/api/v1/crates/windows-link/0.1.3/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo windows-link@0.2.1  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows-link/0.2.1/download
-  license-apache-2.0 [N211], license-mit [N212]
-
-cargo windows-numerics@0.2.0  |  MIT OR Apache-2.0
-  https://crates.io/api/v1/crates/windows-numerics/0.2.0/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo windows-numerics@0.3.1  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows-numerics/0.3.1/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo windows-result@0.1.2  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows-result/0.1.2/download
-  license-apache-2.0 [N211], license-mit [N212]
-
-cargo windows-result@0.3.4  |  MIT OR Apache-2.0
-  https://crates.io/api/v1/crates/windows-result/0.3.4/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo windows-result@0.4.1  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows-result/0.4.1/download
-  license-apache-2.0 [N211], license-mit [N212]
-
-cargo windows-strings@0.4.2  |  MIT OR Apache-2.0
-  https://crates.io/api/v1/crates/windows-strings/0.4.2/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo windows-strings@0.5.1  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows-strings/0.5.1/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo windows-sys@0.48.0  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows-sys/0.48.0/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo windows-sys@0.52.0  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows-sys/0.52.0/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo windows-sys@0.59.0  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows-sys/0.59.0/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo windows-sys@0.60.2  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows-sys/0.60.2/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo windows-sys@0.61.2  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows-sys/0.61.2/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo windows-targets@0.48.5  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows-targets/0.48.5/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo windows-targets@0.52.6  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows-targets/0.52.6/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo windows-targets@0.53.5  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows-targets/0.53.5/download
-  license-apache-2.0 [N211], license-mit [N212]
-
-cargo windows-threading@0.1.0  |  MIT OR Apache-2.0
-  https://crates.io/api/v1/crates/windows-threading/0.1.0/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo windows-threading@0.2.1  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows-threading/0.2.1/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo windows-version@0.1.7  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows-version/0.1.7/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo windows@0.54.0  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows/0.54.0/download
-  license-apache-2.0 [N211], license-mit [N212]
-
-cargo windows@0.61.3  |  MIT OR Apache-2.0
-  https://crates.io/api/v1/crates/windows/0.61.3/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo windows@0.62.2  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows/0.62.2/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo windows_x86_64_msvc@0.48.5  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows_x86_64_msvc/0.48.5/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo windows_x86_64_msvc@0.52.6  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows_x86_64_msvc/0.52.6/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo windows_x86_64_msvc@0.53.1  |  MIT OR Apache-2.0
   https://crates.io/api/v1/crates/windows_x86_64_msvc/0.53.1/download
-  license-apache-2.0 [N211], license-mit [N212]
+  license-apache-2.0 [N209], license-mit [N210]
 
 cargo winnow@1.0.5  |  MIT
   https://crates.io/api/v1/crates/winnow/1.0.5/download
@@ -1029,39 +981,39 @@ cargo winnow@1.0.5  |  MIT
 
 cargo winreg@0.50.0  |  MIT
   https://crates.io/api/v1/crates/winreg/0.50.0/download
-  LICENSE [N213], Source notice [N214]
+  LICENSE [N211], Source notice [N212]
 
 cargo writeable@0.6.2  |  Unicode-3.0
   https://crates.io/api/v1/crates/writeable/0.6.2/download
-  LICENSE [N069]
+  LICENSE [N068]
 
 cargo wry@0.57.1  |  Apache-2.0 OR MIT
   https://crates.io/api/v1/crates/wry/0.57.1/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N215], LICENSE.spdx [N216], Source notice [N217]
+  LICENSE-APACHE [N001], LICENSE-MIT [N213], LICENSE.spdx [N214], Source notice [N215]
 
 cargo yoke@0.8.1  |  Unicode-3.0
   https://crates.io/api/v1/crates/yoke/0.8.1/download
-  LICENSE [N069]
+  LICENSE [N068]
 
 cargo zerocopy@0.8.39  |  BSD-2-Clause OR Apache-2.0 OR MIT
   https://crates.io/api/v1/crates/zerocopy/0.8.39/download
-  LICENSE-APACHE [N218], LICENSE-BSD [N219], LICENSE-MIT [N220], Source notice [N221]
+  LICENSE-APACHE [N216], LICENSE-BSD [N217], LICENSE-MIT [N218], Source notice [N219]
 
 cargo zerofrom@0.1.6  |  Unicode-3.0
   https://crates.io/api/v1/crates/zerofrom/0.1.6/download
-  LICENSE [N069]
+  LICENSE [N068]
 
 cargo zeroize@1.8.2  |  Apache-2.0 OR MIT
   https://crates.io/api/v1/crates/zeroize/1.8.2/download
-  LICENSE-APACHE [N001], LICENSE-MIT [N222]
+  LICENSE-APACHE [N001], LICENSE-MIT [N220]
 
 cargo zerotrie@0.2.3  |  Unicode-3.0
   https://crates.io/api/v1/crates/zerotrie/0.2.3/download
-  LICENSE [N069]
+  LICENSE [N068]
 
 cargo zerovec@0.11.5  |  Unicode-3.0
   https://crates.io/api/v1/crates/zerovec/0.11.5/download
-  LICENSE [N069]
+  LICENSE [N068]
 
 cargo zmij@1.0.21  |  MIT
   https://crates.io/api/v1/crates/zmij/1.0.21/download
@@ -1069,75 +1021,75 @@ cargo zmij@1.0.21  |  MIT
 
 npm @tauri-apps/api@2.12.5  |  Apache-2.0 OR MIT
   https://www.npmjs.com/package/@tauri-apps/api/v/2.12.5
-  LICENSE-APACHE-2.0 [N010], LICENSE-MIT [N169]
+  LICENSE-APACHE-2.0 [N010], LICENSE-MIT [N167]
 
 npm @tauri-apps/plugin-dialog@2.6.0  |  MIT OR Apache-2.0
   https://www.npmjs.com/package/@tauri-apps/plugin-dialog/v/2.6.0
-  LICENSE.spdx [N168], LICENSE_APACHE-2.0 [N010], LICENSE_MIT [N169]
+  LICENSE.spdx [N166], LICENSE_APACHE-2.0 [N010], LICENSE_MIT [N167]
 
 npm @tauri-apps/plugin-notification@2.3.3  |  MIT OR Apache-2.0
   https://www.npmjs.com/package/@tauri-apps/plugin-notification/v/2.3.3
-  LICENSE.spdx [N168], LICENSE_APACHE-2.0 [N010], LICENSE_MIT [N169]
+  LICENSE.spdx [N166], LICENSE_APACHE-2.0 [N010], LICENSE_MIT [N167]
 
 npm clsx@2.1.1  |  MIT
   https://www.npmjs.com/package/clsx/v/2.1.1
-  license [N223]
+  license [N221]
 
 npm cookie@1.1.1  |  MIT
   https://www.npmjs.com/package/cookie/v/1.1.1
-  LICENSE [N224]
+  LICENSE [N222]
 
 npm js-tokens@4.0.0  |  MIT
   https://www.npmjs.com/package/js-tokens/v/4.0.0
-  LICENSE [N225]
+  LICENSE [N223]
 
 npm loose-envify@1.4.0  |  MIT
   https://www.npmjs.com/package/loose-envify/v/1.4.0
-  LICENSE [N226]
+  LICENSE [N224]
 
 npm lucide-react@0.400.0  |  ISC
   https://www.npmjs.com/package/lucide-react/v/0.400.0
-  LICENSE [N227], MIT terms [N011]
+  LICENSE [N225], MIT terms [N011]
 
 npm react-dom@18.3.1  |  MIT
   https://www.npmjs.com/package/react-dom/v/18.3.1
-  LICENSE [N228]
+  LICENSE [N226]
 
 npm react-router-dom@7.18.7  |  MIT
   https://www.npmjs.com/package/react-router-dom/v/7.18.7
-  LICENSE.md [N229]
+  LICENSE.md [N227]
 
 npm react-router@7.18.7  |  MIT
   https://www.npmjs.com/package/react-router/v/7.18.7
-  LICENSE.md [N229]
+  LICENSE.md [N227]
 
 npm react@18.3.1  |  MIT
   https://www.npmjs.com/package/react/v/18.3.1
-  LICENSE [N228]
+  LICENSE [N226]
 
 npm scheduler@0.23.2  |  MIT
   https://www.npmjs.com/package/scheduler/v/0.23.2
-  LICENSE [N228]
+  LICENSE [N226]
 
 npm set-cookie-parser@2.7.3  |  MIT
   https://www.npmjs.com/package/set-cookie-parser/v/2.7.3
-  LICENSE [N230]
+  LICENSE [N228]
 
 npm tailwindcss@3.4.19  |  MIT
   https://www.npmjs.com/package/tailwindcss/v/3.4.19
-  LICENSE [N231]
+  LICENSE [N229]
 
 npm use-sync-external-store@1.6.0  |  MIT
   https://www.npmjs.com/package/use-sync-external-store/v/1.6.0
-  LICENSE [N232]
+  LICENSE [N230]
 
 npm vite@7.3.8  |  MIT
   https://www.npmjs.com/package/vite/v/7.3.8
-  LICENSE.md [N233]
+  LICENSE.md [N231]
 
 npm zustand@4.5.7  |  MIT
   https://www.npmjs.com/package/zustand/v/4.5.7
-  LICENSE [N234]
+  LICENSE [N232]
 
 Installer components
 ====================
@@ -4610,53 +4562,6 @@ IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
 [N053]
-===============================================================================
-
-Copyright (c) 2016 Alex Crichton
-Copyright (c) 2017 The Tokio Authors
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-	http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-
-===============================================================================
-
-Copyright (c) 2016 Alex Crichton
-Copyright (c) 2017 The Tokio Authors
-
-Permission is hereby granted, free of charge, to any
-person obtaining a copy of this software and associated
-documentation files (the "Software"), to deal in the
-Software without restriction, including without
-limitation the rights to use, copy, modify, merge,
-publish, distribute, sublicense, and/or sell copies of
-the Software, and to permit persons to whom the Software
-is furnished to do so, subject to the following
-conditions:
-
-The above copyright notice and this permission notice
-shall be included in all copies or substantial portions
-of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF
-ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED
-TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A
-PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT
-SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY
-CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
-OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
-IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
-DEALINGS IN THE SOFTWARE.
-
-[N054]
 The MIT License (MIT)
 
 Copyright (c) 2015 Bartłomiej Kamiński
@@ -4679,7 +4584,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N055]
+[N054]
 Apache License
                         Version 2.0, January 2004
                      https://www.apache.org/licenses/
@@ -4882,7 +4787,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
-[N056]
+[N055]
 Copyright (c) 2018-2024 The rust-random Project Developers
 Copyright (c) 2014 The Rust Project Developers
 
@@ -4910,7 +4815,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N057]
+[N056]
 Copyright (c) 2018-2025 The rust-random Project Developers
 Copyright (c) 2014 The Rust Project Developers
 
@@ -4938,7 +4843,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N058]
+[N057]
 Copyright (c) 2018-2026 The rust-random Project Developers
 Copyright (c) 2014 The Rust Project Developers
 
@@ -4966,7 +4871,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N059]
+[N058]
 Copyright (c) 2019 RustCrypto Developers
 
 Permission is hereby granted, free of charge, to any
@@ -4993,7 +4898,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N060]
+[N059]
 Copyright (c) 2016 Amanieu d'Antras
 
 Permission is hereby granted, free of charge, to any
@@ -5020,7 +4925,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N061]
+[N060]
 This work is derived in part from the `linked-hash-map` crate, Copyright (c)
 2015 The Rust Project Developers
 
@@ -5048,7 +4953,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N062]
+[N061]
 Copyright (c) 2015 The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
@@ -5075,7 +4980,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N063]
+[N062]
 Apache License
                            Version 2.0, January 2004
                         https://www.apache.org/licenses/
@@ -5278,7 +5183,7 @@ Apache License
    See the License for the specific language governing permissions and
    limitations under the License.
 
-[N064]
+[N063]
 Copyright (c) 2015 The Hickory DNS Developers
 Copyright (c) 2017 Google LLC.
 
@@ -5300,7 +5205,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N065]
+[N064]
 Copyright 2015-2017 Benjamin Fry <benjaminfry@me.com>
 Copyright 2017 Google LLC.
 
@@ -5309,7 +5214,7 @@ https://apache.org/licenses/LICENSE-2.0> or the MIT license <LICENSE-MIT or
 https://opensource.org/licenses/MIT>, at your option. This file may not be
 copied, modified, or distributed except according to those terms.
 
-[N066]
+[N065]
 Copyright 2015-2017 Benjamin Fry <benjaminfry@me.com>
 
 Licensed under the Apache License, Version 2.0, <LICENSE-APACHE or
@@ -5317,7 +5222,7 @@ https://apache.org/licenses/LICENSE-2.0> or the MIT license <LICENSE-MIT or
 https://opensource.org/licenses/MIT>, at your option. This file may not be
 copied, modified, or distributed except according to those terms.
 
-[N067]
+[N066]
 Apache License
                         Version 2.0, January 2004
                      http://www.apache.org/licenses/
@@ -5520,7 +5425,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
-[N068]
+[N067]
 Copyright (c) 2017 http-rs authors
 
 Permission is hereby granted, free of charge, to any
@@ -5547,7 +5452,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N069]
+[N068]
 UNICODE LICENSE V3
 
 COPYRIGHT AND PERMISSION NOTICE
@@ -5595,7 +5500,7 @@ SPDX-License-Identifier: Unicode-3.0
 Portions of ICU4X may have been adapted from ICU4C and/or ICU4J.
 ICU 1.8.1 to ICU 57.1 © 1995-2016 International Business Machines Corporation and others.
 
-[N070]
+[N069]
 Copyright (c) 2013-2025 The rust-url developers
 
 Permission is hereby granted, free of charge, to any
@@ -5622,7 +5527,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N071]
+[N070]
 Copyright 2016 The rust-url developers.
 
 Licensed under the Apache License, Version 2.0 <LICENSE-APACHE or
@@ -5631,7 +5536,7 @@ http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 option. This file may not be copied, modified, or distributed
 except according to those terms.
 
-[N072]
+[N071]
 Copyright (c) The rust-url developers
 
 Permission is hereby granted, free of charge, to any
@@ -5658,7 +5563,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N073]
+[N072]
 Copyright The rust-url developers.
 
 Licensed under the Apache License, Version 2.0 <LICENSE-APACHE or
@@ -5667,7 +5572,7 @@ http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 option. This file may not be copied, modified, or distributed
 except according to those terms.
 
-[N074]
+[N073]
 Copyright (c) 2016--2017
 
 Permission is hereby granted, free of charge, to any
@@ -5694,7 +5599,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N075]
+[N074]
 MIT License
 
 Copyright (c) 2019 Bojan
@@ -5717,7 +5622,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N076]
+[N075]
 Copyright (c) 2022 The RustCrypto Project Developers
 Copyright (c) 2022 Artyom Pavlov
 
@@ -5745,7 +5650,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N077]
+[N076]
 Copyright (c) 2017 Liran Ringel
 
 Permission is hereby granted, free of charge, to any
@@ -5772,7 +5677,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N078]
+[N077]
 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -5975,7 +5880,7 @@ Apache License
    See the License for the specific language governing permissions and
    limitations under the License.
 
-[N079]
+[N078]
 Copyright 2017 Juniper Networks, Inc.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
@@ -5984,7 +5889,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-[N080]
+[N079]
 MIT License
 
 Copyright (c) 2017 Ivan Dubrov
@@ -6007,7 +5912,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N081]
+[N080]
 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -6210,7 +6115,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
-[N082]
+[N081]
 MIT License
 
 Copyright (c) 2022 Chance Dinkins
@@ -6233,7 +6138,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N083]
+[N082]
 Copyright (c) 2017 Pyfisch
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -6254,7 +6159,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-[N084]
+[N083]
 Apache License
                         Version 2.0, January 2004
                      http://www.apache.org/licenses/
@@ -6457,7 +6362,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
-[N085]
+[N084]
 Copyright (c) 2016 keyring Developers
 
 Permission is hereby granted, free of charge, to any
@@ -6484,7 +6389,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N086]
+[N085]
 Copyright (c) 2010 The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
@@ -6511,7 +6416,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N087]
+[N086]
 Copyright 2016 lazy-static.rs Developers
 
 Licensed under the Apache License, Version 2.0, <LICENSE-APACHE or
@@ -6519,7 +6424,7 @@ https://apache.org/licenses/LICENSE-2.0> or the MIT license <LICENSE-MIT or
 https://opensource.org/licenses/MIT>, at your option. This file may not be
 copied, modified, or distributed except according to those terms.
 
-[N088]
+[N087]
 Copyright (c) The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
@@ -6546,7 +6451,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N089]
+[N088]
 Copyright (c) 2014 The rusqlite developers
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -6567,7 +6472,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-[N090]
+[N089]
 The author disclaims copyright to this source code.  In place of
 a legal notice, here is a blessing:
 
@@ -6575,7 +6480,7 @@ a legal notice, here is a blessing:
    May you find forgiveness for yourself and forgive others.
    May you share freely, never taking more than you give.
 
-[N091]
+[N090]
 Copyright (c) 2016 The Rust Project Developers
 
 Permission is hereby granted, free of charge, to any
@@ -6602,7 +6507,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N092]
+[N091]
 Copyright 2018 Amanieu d'Antras
 
 Licensed under the Apache License, Version 2.0, <LICENSE-APACHE or
@@ -6610,7 +6515,7 @@ http://apache.org/licenses/LICENSE-2.0> or the MIT license <LICENSE-MIT or
 http://opensource.org/licenses/MIT>, at your option. This file may not be
 copied, modified, or distributed except according to those terms.
 
-[N093]
+[N092]
 Copyright 2015 The Rust Project Developers. See the COPYRIGHT
 file at the top-level directory of this distribution and at
 http://rust-lang.org/COPYRIGHT.
@@ -6621,7 +6526,7 @@ http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 option. This file may not be copied, modified, or distributed
 except according to those terms.
 
-[N094]
+[N093]
 Copyright (c) 2019 Eliza Weisman
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -6642,7 +6547,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N095]
+[N094]
 Copyright (c) 2006-2009 Graydon Hoare
 Copyright (c) 2009-2013 Mozilla Foundation
 Copyright (c) 2016 Artyom Pavlov
@@ -6671,7 +6576,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N096]
+[N095]
 Copyright (c) 2014 Sean McArthur
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -6692,7 +6597,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-[N097]
+[N096]
 Copyright (c) 2014 Carl Lerche and other MIO contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -6713,7 +6618,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-[N098]
+[N097]
 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -6916,7 +6821,7 @@ Apache License
    See the License for the specific language governing permissions and
    limitations under the License.
 
-[N099]
+[N098]
 MIT License
 
 Copyright (c) 2020 - 2026 Tatsuya Kawano
@@ -6939,7 +6844,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N100]
+[N099]
 Additional Notices for Moka
 
 The majority of the Moka library is dual-licensed under the MIT and Apache 2.0
@@ -6955,7 +6860,7 @@ These files were ported from the Java Caffeine library and are not dual-licensed
 
 Please refer to the LICENSE-APACHE file for more details on the Apache License 2.0.
 
-[N101]
+[N100]
 MIT License
 
 Copyright (c) 2022-2022 Tauri Programme within The Commons Conservancy
@@ -6978,7 +6883,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N102]
+[N101]
 SPDXVersion: SPDX-2.1
 DataLicense: CC0-1.0
 PackageName: muda
@@ -6999,12 +6904,12 @@ PackageDownloadLocation: git+https://github.com/tauri-apps/muda.git
 PackageDownloadLocation: git+ssh://github.com/tauri-apps/muda.git
 Creator: Person: Daniel Thompson-Yvetot
 
-[N103]
+[N102]
 Copyright 2022-2022 Tauri Programme within The Commons Conservancy
 SPDX-License-Identifier: Apache-2.0
 SPDX-License-Identifier: MIT
 
-[N104]
+[N103]
 MIT License
 
 Copyright (c) 2017 Hendrik Sollich
@@ -7027,7 +6932,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N105]
+[N104]
 The MIT License (MIT)
 
 Copyright (c) 2014 Benjamin Sago
@@ -7051,7 +6956,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N106]
+[N105]
 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -7254,7 +7159,7 @@ Apache License
    See the License for the specific language governing permissions and
    limitations under the License.
 
-[N107]
+[N106]
 Copyright (c) 2023 Jacob Pratt
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -7275,7 +7180,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N108]
+[N107]
 Copyright 2013-2014 The Rust Project Developers. See the COPYRIGHT
 file at the top-level directory of this distribution and at
 http://rust-lang.org/COPYRIGHT.
@@ -7286,7 +7191,7 @@ http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 option. This file may not be copied, modified, or distributed
 except according to those terms.
 
-[N109]
+[N108]
 Copyright (c) 2018-2024 The RustCrypto Project Developers
 
 Permission is hereby granted, free of charge, to any
@@ -7313,7 +7218,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N110]
+[N109]
 Mozilla Public License Version 2.0
 ==================================
 
@@ -7688,18 +7593,7 @@ Exhibit B - "Incompatible With Secondary Licenses" Notice
   This Source Code Form is "Incompatible With Secondary Licenses", as
   defined by the Mozilla Public License, v. 2.0.
 
-[N111]
-===============================================================================
-
-Copyright 2014-2020 The Rust Project Developers
-
-Licensed under the Apache License, Version 2.0 <LICENSE-APACHE or
-http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
-<LICENSE-MIT or http://opensource.org/licenses/MIT>, at your
-option. All files in the project carrying such notice may not be
-copied, modified, or distributed except according to those terms.
-
-[N112]
+[N110]
 Copyright 2016 Amanieu d'Antras
 
 Licensed under the Apache License, Version 2.0, <LICENSE-APACHE or
@@ -7707,7 +7601,7 @@ http://apache.org/licenses/LICENSE-2.0> or the MIT license <LICENSE-MIT or
 http://opensource.org/licenses/MIT>, at your option. This file may not be
 copied, modified, or distributed except according to those terms.
 
-[N113]
+[N111]
 The MIT License (MIT)
 
 Copyright (c) 2014-2022 Steven Fackler, Yuki Okushi
@@ -7729,7 +7623,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-[N114]
+[N112]
 Copyright (c) 2015 Edward Barnard
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -7750,7 +7644,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N115]
+[N113]
 Copyright (c) 2019-2023 RustCrypto Developers
 
 Permission is hereby granted, free of charge, to any
@@ -7777,7 +7671,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N116]
+[N114]
 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -7980,7 +7874,7 @@ Apache License
    See the License for the specific language governing permissions and
    limitations under the License.
 
-[N117]
+[N115]
 Copyright (c) 2023 Jacob Pratt et al.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -8001,7 +7895,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N118]
+[N116]
 Apache License
                         Version 2.0, January 2004
                      http://www.apache.org/licenses/
@@ -8204,7 +8098,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
-[N119]
+[N117]
 Copyright (c) 2019 The CryptoCorrosion Contributors
 
 Permission is hereby granted, free of charge, to any
@@ -8231,7 +8125,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N120]
+[N118]
 Copyright 2022 Tibor Schneider
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
@@ -8240,7 +8134,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-[N121]
+[N119]
 # Third party notices
 
 1) Licence Notice for [RIPE Routing Information System (RIS) RAW Data](https://www.ripe.net/ris) data
@@ -8254,7 +8148,7 @@ The RIPE Routing Information Service (RIS) is a RIPE NCC service. With the help 
 - RIS Raw Data, available for each route collector, with state dumps and batches of updates made available periodically;
 - RISwhois, that searches the latest RIS data for details of an IP address using a plaintext “whois”-style interface. It is useful when querying RIS data using scripts.
 
-[N122]
+[N120]
 The MIT License (MIT)
 
 Copyright (c) 2016 Johann Tuffe
@@ -8279,7 +8173,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-[N123]
+[N121]
 Copyrights in the Rand project are retained by their contributors. No
 copyright assignment is required to contribute to the Rand project.
 
@@ -8293,7 +8187,7 @@ licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 The Rand project includes code from the Rust project
 published under these same licenses.
 
-[N124]
+[N122]
 Apache License
                         Version 2.0, January 2004
                      https://www.apache.org/licenses/
@@ -8471,7 +8365,7 @@ TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
 
 END OF TERMS AND CONDITIONS
 
-[N125]
+[N123]
 Copyright 2018 Developers of the Rand project
 Copyright (c) 2014 The Rust Project Developers
 
@@ -8499,7 +8393,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N126]
+[N124]
 Copyright 2018 Developers of the Rand project.
 Copyright 2013-2017 The Rust Project Developers.
 
@@ -8509,7 +8403,7 @@ https://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 option. This file may not be copied, modified, or distributed
 except according to those terms.
 
-[N127]
+[N125]
 Copyright 2018 Developers of the Rand project.
 
 Licensed under the Apache License, Version 2.0 <LICENSE-APACHE or
@@ -8518,7 +8412,7 @@ https://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 option. This file may not be copied, modified, or distributed
 except according to those terms.
 
-[N128]
+[N126]
 Copyrights in the Rand project are retained by their contributors. No
 copyright assignment is required to contribute to the Rand project.
 
@@ -8529,7 +8423,7 @@ licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 <http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 <LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
 
-[N129]
+[N127]
 Apache License
                         Version 2.0, January 2004
                      https://www.apache.org/licenses/
@@ -8718,7 +8612,7 @@ APPENDIX: How to apply the Apache License to your work.
    same "printed page" as the copyright notice for easier
    identification within third-party archives.
 
-[N130]
+[N128]
 Copyright (c) 2018-2026 The Rand Project Developers
 
 Permission is hereby granted, free of charge, to any
@@ -8745,7 +8639,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N131]
+[N129]
 Copyright 2018 Developers of the Rand project.
 Copyright 2017-2018 The Rust Project Developers.
 
@@ -8755,7 +8649,7 @@ https://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 option. This file may not be copied, modified, or distributed
 except according to those terms.
 
-[N132]
+[N130]
 MIT License
 
 Copyright (c) 2019 Osspial
@@ -8778,7 +8672,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N133]
+[N131]
 Copyright (c) 2020 Osspial
 
 This software is provided 'as-is', without any express or implied warranty. In no event will the authors be held liable for any damages arising from the use of this software.
@@ -8791,7 +8685,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 
 3. This notice may not be removed or altered from any source distribution.
 
-[N134]
+[N132]
 UNICODE, INC. LICENSE AGREEMENT - DATA FILES AND SOFTWARE
 
 Unicode Data Files include all data files under the directories
@@ -8850,7 +8744,7 @@ shall not be used in advertising or otherwise to promote the sale,
 use or other dealings in these Data Files or Software without prior
 written authorization of the copyright holder.
 
-[N135]
+[N133]
 Copyright (c) 2015-2016 The resolv-conf Developers
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -8871,7 +8765,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N136]
+[N134]
 MIT License
 
 Copyright (c) 2022 Bartłomiej Maryńczak
@@ -8894,7 +8788,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N137]
+[N135]
 *ring* uses an "ISC" license, like BoringSSL used to use, for new code
 files. See LICENSE-other-bits for the text of that license.
 
@@ -8905,7 +8799,7 @@ license. In each case, the license info is at the top of the file.
 See src/polyfill/once_cell/LICENSE-APACHE and src/polyfill/once_cell/LICENSE-MIT
 for the license to code that was sourced from the once_cell project.
 
-[N138]
+[N136]
 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -9178,7 +9072,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-[N139]
+[N137]
 Copyright 2015-2025 Brian Smith.
 
 Permission to use, copy, modify, and/or distribute this software for any
@@ -9193,7 +9087,7 @@ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
 OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-[N140]
+[N138]
 Copyright 2015-2016 Brian Smith.
 
 Permission to use, copy, modify, and/or distribute this software for any
@@ -9208,7 +9102,7 @@ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN ACTION
 OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF OR IN
 CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-[N141]
+[N139]
 Copyright (c) 2019 Alexey Gerasev
 
 Permission is hereby granted, free of charge, to any
@@ -9235,7 +9129,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N142]
+[N140]
 MIT License
 
 Copyright (c) 2021 WebRTC.rs
@@ -9258,7 +9152,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N143]
+[N141]
 Apache License
                         Version 2.0, January 2004
                      http://www.apache.org/licenses/
@@ -9461,7 +9355,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
-[N144]
+[N142]
 Copyright (c) 2023 Dirkjan Ochtman <dirkjan@ochtman.nl>
 
 Permission is hereby granted, free of charge, to any
@@ -9488,7 +9382,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N145]
+[N143]
 MIT License
 
 Copyright (c) 2022 1Password
@@ -9511,7 +9405,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N146]
+[N144]
 Except as otherwise noted, this project is licensed under the following
 (ISC-style) terms:
 
@@ -9532,7 +9426,7 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 The files under third-party/chromium are licensed as described in
 third-party/chromium/LICENSE.
 
-[N147]
+[N145]
 Copyright 2015 Brian Smith.
 
 Permission to use, copy, modify, and/or distribute this software for any
@@ -9547,7 +9441,7 @@ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-[N148]
+[N146]
 ISC License (ISC)
 Copyright (c) 2016, Joseph Birr-Pixton <jpixton@gmail.com>
 
@@ -9564,7 +9458,7 @@ PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS
 ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 
-[N149]
+[N147]
 Copyright (c) 2016 Joseph Birr-Pixton <jpixton@gmail.com>
 
 Permission is hereby granted, free of charge, to any
@@ -9591,7 +9485,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N150]
+[N148]
 The MIT License (MIT)
 
 Copyright (c) 2017 Andrew Gallant
@@ -9614,7 +9508,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-[N151]
+[N149]
 Copyright (c) 2016-2019 Ulrik Sverdrup "bluss" and scopeguard developers
 
 Permission is hereby granted, free of charge, to any
@@ -9641,7 +9535,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N152]
+[N150]
 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -9844,7 +9738,7 @@ Apache License
    See the License for the specific language governing permissions and
    limitations under the License.
 
-[N153]
+[N151]
 Copyright (c) Individual contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -9865,7 +9759,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N154]
+[N152]
 MIT License
 
 Copyright (c) 2021 Chip Reed
@@ -9888,7 +9782,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N155]
+[N153]
 Copyright 2012-2016 The Rust Project Developers.
 Copyright 2016-2026 Frank Denis.
 
@@ -9897,7 +9791,7 @@ http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 <LICENSE-MIT or http://opensource.org/licenses/MIT>, at your
 option.
 
-[N156]
+[N154]
 Copyright (c) 2019 Carl Lerche
 
 Permission is hereby granted, free of charge, to any
@@ -9924,7 +9818,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N157]
+[N155]
 Copyright (c) 2018 The Servo Project Developers
 
 Permission is hereby granted, free of charge, to any
@@ -9951,7 +9845,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N158]
+[N156]
 Copyright 2015 The Rust Project Developers.
 
 Licensed under the Apache License, Version 2.0 <LICENSE-APACHE or
@@ -9960,7 +9854,7 @@ https://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 option. This file may not be copied, modified, or distributed
 except according to those terms.
 
-[N159]
+[N157]
 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -10163,7 +10057,7 @@ Apache License
    See the License for the specific language governing permissions and
    limitations under the License.
 
-[N160]
+[N158]
 Copyright 2022 Kirill Chibisov
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -10184,7 +10078,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N161]
+[N159]
 Copyright (c) 2017 Robert Grosse
 
 Permission is hereby granted, free of charge, to any
@@ -10211,10 +10105,10 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N162]
+[N160]
 Copyright 2017 Robert Grosse
 
-[N163]
+[N161]
 Copyright (c) 2016-2017 Isis Agora Lovecruft, Henry de Valence. All rights reserved.
 Copyright (c) 2016-2024 Isis Agora Lovecruft. All rights reserved.
 
@@ -10245,7 +10139,7 @@ LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
 NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-[N164]
+[N162]
 Copyright 2021 Oliver Giersch
 
 Licensed under the Apache License, Version 2.0 (the "License");
@@ -10260,7 +10154,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
-[N165]
+[N163]
 MIT License
 
 Copyright (c) 2021 Oliver Giersch
@@ -10283,7 +10177,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N166]
+[N164]
 SPDXVersion: SPDX-2.1
 DataLicense: CC0-1.0
 PackageName: tao
@@ -10303,12 +10197,12 @@ PackageDownloadLocation: git+https://github.com/tauri-apps/tao.git
 PackageDownloadLocation: git+ssh://github.com/tauri-apps/tao.git
 Creator: Person: Daniel Thompson-Yvetot
 
-[N167]
+[N165]
 Copyright 2014-2021 The winit contributors
 Copyright 2021-2023 Tauri Programme within The Commons Conservancy
 SPDX-License-Identifier: Apache-2.0
 
-[N168]
+[N166]
 SPDXVersion: SPDX-2.1
 DataLicense: CC0-1.0
 PackageName: tauri
@@ -10330,7 +10224,7 @@ PackageDownloadLocation: git+https://github.com/tauri-apps/tauri.git
 PackageDownloadLocation: git+ssh://github.com/tauri-apps/tauri.git
 Creator: Person: Daniel Thompson-Yvetot
 
-[N169]
+[N167]
 MIT License
 
 Copyright (c) 2017 - Present Tauri Apps Contributors
@@ -10353,12 +10247,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N170]
+[N168]
 Copyright 2019-2023 Tauri Programme within The Commons Conservancy
 SPDX-License-Identifier: Apache-2.0
 SPDX-License-Identifier: MIT
 
-[N171]
+[N169]
 MIT License
 
 Copyright (c) 2017 - Present The Tauri Programme in the Commons Conservancy
@@ -10381,12 +10275,12 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N172]
+[N170]
 Copyright 2019-2024 Tauri Programme within The Commons Conservancy
 SPDX-License-Identifier: Apache-2.0
 SPDX-License-Identifier: MIT
 
-[N173]
+[N171]
 SPDXVersion: SPDX-2.1
 DataLicense: CC0-1.0
 PackageName: winrt-notification
@@ -10407,13 +10301,13 @@ PackageDownloadLocation: git+https://github.com/tauri-apps/winrt-notification.gi
 PackageDownloadLocation: git+ssh://github.com/tauri-apps/winrt-notification.git
 Creator: Person: Daniel Thompson-Yvetot
 
-[N174]
+[N172]
 Copyright 2017-2022 allenbenz <allenbenz@users.noreply.github.com>
 Copyright 2022-2022 Tauri Programme within The Commons Conservancy
 SPDX-License-Identifier: Apache-2.0
 SPDX-License-Identifier: MIT
 
-[N175]
+[N173]
 Copyright 2017 Amanieu d'Antras
 
 Licensed under the Apache License, Version 2.0, <LICENSE-APACHE or
@@ -10421,7 +10315,7 @@ http://apache.org/licenses/LICENSE-2.0> or the MIT license <LICENSE-MIT or
 http://opensource.org/licenses/MIT>, at your option. This file may not be
 copied, modified, or distributed except according to those terms.
 
-[N176]
+[N174]
 Copyright (c) Jacob Pratt et al.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -10442,7 +10336,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N177]
+[N175]
 Copyright (c) 2019 Daniel "Lokathor" Gee.
 
 This software is provided 'as-is', without any express or implied warranty. In no event will the authors be held liable for any damages arising from the use of this software.
@@ -10455,7 +10349,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 
 3. This notice may not be removed or altered from any source distribution.
 
-[N178]
+[N176]
 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -10658,7 +10552,7 @@ Apache License
    See the License for the specific language governing permissions and
    limitations under the License.
 
-[N179]
+[N177]
 MIT License
 
 Copyright (c) 2020 Soveu
@@ -10681,7 +10575,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N180]
+[N178]
 zlib License
 
 (C) 2020 Tomasz "Soveu" Marx
@@ -10702,7 +10596,7 @@ freely, subject to the following restrictions:
    misrepresented as being the original software.
 3. This notice may not be removed or altered from any source distribution.
 
-[N181]
+[N179]
 Apache License
                         Version 2.0, January 2004
                      http://www.apache.org/licenses/
@@ -10905,7 +10799,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
-[N182]
+[N180]
 Copyright (c) 2017 quininer kel
 
 Permission is hereby granted, free of charge, to any
@@ -10932,7 +10826,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N183]
+[N181]
 MIT License
 
 Copyright (c) Tokio Contributors
@@ -10955,7 +10849,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N184]
+[N182]
 Copyright (c) 2019 Tokio Contributors
 
 Permission is hereby granted, free of charge, to any
@@ -10982,7 +10876,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N185]
+[N183]
 The MIT License (MIT)
 
 Copyright (c) 2014 Mathijs van de Nes
@@ -11005,10 +10899,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N186]
+[N184]
 MIT OR Apache-2.0
 
-[N187]
+[N185]
 Apache License
                         Version 2.0, January 2004
                      http://www.apache.org/licenses/
@@ -11211,7 +11105,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
-[N188]
+[N186]
 The MIT License (MIT)
 
 Copyright (c) 2014 Paho Lurie-Gregg
@@ -11234,7 +11128,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N189]
+[N187]
 Licensed under the Apache License, Version 2.0
 <LICENSE-APACHE or
 http://www.apache.org/licenses/LICENSE-2.0> or the MIT
@@ -11243,7 +11137,7 @@ at your option. All files in the project carrying such
 notice may not be copied, modified, or distributed except
 according to those terms.
 
-[N190]
+[N188]
 Copyright 2012-2015 The Rust Project Developers. See the COPYRIGHT
 file at the top-level directory of this distribution and at
 http://rust-lang.org/COPYRIGHT.
@@ -11254,7 +11148,7 @@ http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 option. This file may not be copied, modified, or distributed
 except according to those terms.
 
-[N191]
+[N189]
 Copyright (c) 2019-2020 RustCrypto Developers
 
 Permission is hereby granted, free of charge, to any
@@ -11281,7 +11175,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N192]
+[N190]
 // Copyright 2015-2016 Brian Smith.
 //
 // Permission to use, copy, modify, and/or distribute this software for any
@@ -11296,7 +11190,7 @@ DEALINGS IN THE SOFTWARE.
 // ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-[N193]
+[N191]
 Copyright 2015-2021 Brian Smith.
 
 Permission to use, copy, modify, and/or distribute this software for any
@@ -11311,7 +11205,7 @@ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-[N194]
+[N192]
 Copyright 2013-2015 The rust-url developers.
 
 Licensed under the Apache License, Version 2.0 <LICENSE-APACHE or
@@ -11320,7 +11214,7 @@ http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 option. This file may not be copied, modified, or distributed
 except according to those terms.
 
-[N195]
+[N193]
 MIT License
 
 Copyright (c) 2021 the Deno authors
@@ -11343,10 +11237,10 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N196]
+[N194]
 Copyright 2018-2021 the Deno authors. All rights reserved. MIT license.
 
-[N197]
+[N195]
 Copyright Mozilla Foundation
 
 Licensed under the Apache License (Version 2.0), or the MIT license,
@@ -11390,7 +11284,7 @@ licensed under the Apache License, Version 2.0 <LICENSE-APACHE> or
 <http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 <LICENSE-MIT> or <http://opensource.org/licenses/MIT>, at your option.
 
-[N198]
+[N196]
 Copyright Mozilla Foundation
 
 Permission is hereby granted, free of charge, to any
@@ -11417,7 +11311,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N199]
+[N197]
 Copyright Mozilla Foundation
 
 Licensed under the Apache License (Version 2.0), or the MIT license,
@@ -11434,7 +11328,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the Licenses for the specific language governing permissions and
 limitations under the Licenses.
 
-[N200]
+[N198]
 Copyright (c) 2014 The Rust Project Developers
 Copyright (c) 2018 Ashley Mannix, Christopher Armstrong, Dylan DPC, Hunar Roop Kahlon
 
@@ -11462,7 +11356,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N201]
+[N199]
 Copyright 2013-2014 The Rust Project Developers.
 Copyright 2018 The Uuid Project Developers.
 
@@ -11474,7 +11368,7 @@ http://www.apache.org/licenses/LICENSE-2.0> or the MIT license
 option. This file may not be copied, modified, or distributed
 except according to those terms.
 
-[N202]
+[N200]
 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -11677,7 +11571,7 @@ Apache License
    See the License for the specific language governing permissions and
    limitations under the License.
 
-[N203]
+[N201]
 MIT License
 
 Copyright (c) 2023 dAxpeDDa
@@ -11700,7 +11594,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N204]
+[N202]
 https://github.com/wravery/webview2-rs/blob/edc2caf886175ccaebe86078c9cfe1ae2a187328/LICENSE
 
 MIT License
@@ -11725,7 +11619,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N205]
+[N203]
 Microsoft.Web.WebView2 1.0.3800.47
 
 https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3800.47
@@ -11850,7 +11744,7 @@ THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
 ---------------------------------------------------------
 
-[N206]
+[N204]
 MIT License
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -11871,7 +11765,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N207]
+[N205]
 Copyright (c) 2015-2018 The winapi-rs Developers
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -11892,7 +11786,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N208]
+[N206]
 MIT License
 
 Copyright (c) 2020-2022 Tauri Programme within The Commons Conservancy
@@ -11915,7 +11809,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N209]
+[N207]
 SPDXVersion: SPDX-2.1
 DataLicense: CC0-1.0
 PackageName: window-vibrancy
@@ -11936,12 +11830,12 @@ PackageDownloadLocation: git+https://github.com/tauri-apps/window-vibrancy.git
 PackageDownloadLocation: git+ssh://github.com/tauri-apps/window-vibrancy.git
 Creator: Person: Daniel Thompson-Yvetot
 
-[N210]
+[N208]
 Copyright 2019-2022 Tauri Programme within The Commons Conservancy
 SPDX-License-Identifier: Apache-2.0
 SPDX-License-Identifier: MIT
 
-[N211]
+[N209]
 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -12144,7 +12038,7 @@ Apache License
    See the License for the specific language governing permissions and
    limitations under the License.
 
-[N212]
+[N210]
 MIT License
 
     Copyright (c) Microsoft Corporation.
@@ -12167,7 +12061,7 @@ MIT License
     OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
     SOFTWARE
 
-[N213]
+[N211]
 Copyright (c) 2015 Igor Shaula
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -12188,14 +12082,14 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-[N214]
+[N212]
 Copyright 2023, Igor Shaula
 Licensed under the MIT License <LICENSE or
 http://opensource.org/licenses/MIT>. This file
 may not be copied, modified, or distributed
 except according to those terms.
 
-[N215]
+[N213]
 MIT License
 
 Copyright (c) 2020-2023 Ngo Iok Ui & Tauri Programme within The Commons Conservancy
@@ -12218,7 +12112,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N216]
+[N214]
 SPDXVersion: SPDX-2.1
 DataLicense: CC0-1.0
 PackageName: wry
@@ -12240,12 +12134,12 @@ PackageDownloadLocation: git+https://github.com/tauri-apps/wry.git
 PackageDownloadLocation: git+ssh://github.com/tauri-apps/wry.git
 Creator: Person: Daniel Thompson-Yvetot
 
-[N217]
+[N215]
 Copyright 2020-2023 Tauri Programme within The Commons Conservancy
 SPDX-License-Identifier: Apache-2.0
 SPDX-License-Identifier: MIT
 
-[N218]
+[N216]
 Apache License
                            Version 2.0, January 2004
                         http://www.apache.org/licenses/
@@ -12448,7 +12342,7 @@ Apache License
    See the License for the specific language governing permissions and
    limitations under the License.
 
-[N219]
+[N217]
 Copyright 2019 The Fuchsia Authors.
 
 Redistribution and use in source and binary forms, with or without
@@ -12474,7 +12368,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-[N220]
+[N218]
 Copyright 2023 The Fuchsia Authors
 
 Permission is hereby granted, free of charge, to any
@@ -12501,7 +12395,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-[N221]
+[N219]
 Copyright 2018 The Fuchsia Authors
 
 Licensed under the 2-Clause BSD License <LICENSE-BSD or
@@ -12511,7 +12405,7 @@ license <LICENSE-MIT or https://opensource.org/licenses/MIT>, at your option.
 This file may not be copied, modified, or distributed except according to
 those terms.
 
-[N222]
+[N220]
 MIT License
 
 Copyright (c) 2018-2021 The RustCrypto Project Developers
@@ -12534,7 +12428,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N223]
+[N221]
 MIT License
 
 Copyright (c) Luke Edwards <luke.edwards05@gmail.com> (lukeed.com)
@@ -12545,7 +12439,7 @@ The above copyright notice and this permission notice shall be included in all c
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-[N224]
+[N222]
 (The MIT License)
 
 Copyright (c) 2012-2014 Roman Shtylman <shtylman@gmail.com>
@@ -12570,7 +12464,7 @@ CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT,
 TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
 SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-[N225]
+[N223]
 The MIT License (MIT)
 
 Copyright (c) 2014, 2015, 2016, 2017, 2018 Simon Lydell
@@ -12593,7 +12487,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-[N226]
+[N224]
 The MIT License (MIT)
 
 Copyright (c) 2015 Andres Suarez <zertosh@gmail.com>
@@ -12616,7 +12510,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-[N227]
+[N225]
 ISC License
 
 Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022.
@@ -12633,7 +12527,7 @@ WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
 ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-[N228]
+[N226]
 MIT License
 
 Copyright (c) Facebook, Inc. and its affiliates.
@@ -12656,7 +12550,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N229]
+[N227]
 MIT License
 
 Copyright (c) React Training LLC 2015-2019
@@ -12681,7 +12575,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N230]
+[N228]
 The MIT License (MIT)
 
 Copyright (c) 2015 Nathan Friedly <nathan@nfriedly.com> (http://nfriedly.com/)
@@ -12704,7 +12598,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-[N231]
+[N229]
 MIT License
 
 Copyright (c) Tailwind Labs, Inc.
@@ -12727,7 +12621,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N232]
+[N230]
 MIT License
 
 Copyright (c) Meta Platforms, Inc. and affiliates.
@@ -12750,7 +12644,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-[N233]
+[N231]
 # Vite core license
 Vite is released under the MIT license:
 
@@ -14872,7 +14766,7 @@ Repository: https://github.com/websockets/ws
 > IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 > CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-[N234]
+[N232]
 MIT License
 
 Copyright (c) 2019 Paul Henschel
