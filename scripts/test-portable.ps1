@@ -46,6 +46,29 @@ function Invoke-Fixtures([string]$Action, [string]$Phase) {
     & $node --disable-warning=ExperimentalWarning (Join-Path $PSScriptRoot 'portable-fixtures.mjs') $Action $token $Phase
     if ($LASTEXITCODE -ne 0) { throw "Synthetic fixture check failed ($Action)." }
 }
+function Move-TestProfile([int]$Retries = 20) {
+    $source = Join-Path $scratch 'first'
+    $destination = Join-Path $scratch 'relocated'
+    for ($attempt = 0; ; $attempt++) {
+        Assert-Scratch
+        if ((Resolve-Path -LiteralPath $source).Path -cne "$scratch\first" -or
+            $destination -cne "$scratch\relocated" -or (Test-Path -LiteralPath $destination)) {
+            throw 'Invalid relocation.'
+        }
+        # WebView can still have open handles. Use one same-volume rename.
+        # Move-Item may fall back to moving children and leave a split profile.
+        try {
+            [IO.Directory]::Move($source, $destination)
+            return $destination
+        } catch {
+            $code = $_.Exception.GetBaseException().HResult -band 0xffff
+            if ($code -notin 5,32,33 -or $attempt -ge $Retries -or
+                !(Test-Path -LiteralPath $source -PathType Container) -or
+                (Test-Path -LiteralPath $destination)) { throw }
+            Start-Sleep -Milliseconds 500
+        }
+    }
+}
 function Invoke-TestLaunch([string]$Folder, [string]$Digest) {
     Assert-Scratch
     Assert-Quiet
@@ -147,19 +170,28 @@ try {
     if (!$RunPortable) {
         $null = [IO.Directory]::CreateDirectory((Join-Path $folder 'data'))
         Invoke-Fixtures 'selftest' 'first'
-        Write-Output 'PASS: synthetic SQLite and settings fixture self-test. Application NOT launched.'
+        $locked = [IO.File]::OpenRead((Join-Path $folder 'data\calltrix.db'))
+        try {
+            try {
+                $null = Move-TestProfile -Retries 0
+                throw 'Expected an open child file to block relocation.'
+            } catch {
+                if (($_.Exception.GetBaseException().HResult -band 0xffff) -notin 5,32,33) { throw }
+            }
+            if ((Test-Path -LiteralPath (Join-Path $scratch 'relocated')) -or
+                (Get-FileHash -LiteralPath $exe).Hash -ne $digest) { throw 'Partial relocation.' }
+        } finally { $locked.Dispose() }
+        $moved = Move-TestProfile
+        if (!(Test-Path -LiteralPath "$moved\Calltrix-Portable\data\calltrix.db" -PathType Leaf)) {
+            throw 'Missing relocated test database.'
+        }
+        Write-Output 'PASS: synthetic SQLite, settings and locked-profile relocation. Application NOT launched.'
         return
     }
     $before = Invoke-TestLaunch $folder $digest
     Write-Output 'PASS: first startup, local data and WebView, graceful shutdown.'
     Invoke-Fixtures 'seed' 'first'
-    $moved = Join-Path $scratch 'relocated'
-    Assert-Scratch
-    if ((Resolve-Path -LiteralPath $first).Path -cne "$scratch\first" -or $moved -cne "$scratch\relocated") { throw 'Invalid relocation.' }
-    for ($i=0; ; $i++) {
-        try { Move-Item -LiteralPath $first -Destination $moved -ErrorAction Stop; break }
-        catch { if ($i -ge 20 -or (Test-Path -LiteralPath $moved)) { throw }; Start-Sleep -Milliseconds 500 }
-    }
+    $moved = Move-TestProfile
     $after = Invoke-TestLaunch (Join-Path $moved 'Calltrix-Portable') $digest
     if ($before.id -ne $after.id -or $before.launch -eq $after.launch) { throw 'Relocation or restart mismatch.' }
     Invoke-Fixtures 'verify' 'relocated'
