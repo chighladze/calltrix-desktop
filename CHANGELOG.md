@@ -4,10 +4,15 @@ All notable changes to this project will be documented in this file.
 
 The format is based on Keep a Changelog and this project follows Semantic Versioning.
 
-## [Unreleased]
+## [0.1.0] — Windows x64 public alpha
 
-The [v0.1.0 release notes](docs/releases/v0.1.0.md) describe the unsigned
-Windows x64 alpha candidate. Publication and upgrade approval are pending.
+The [v0.1.0 release notes](docs/releases/v0.1.0.md) cover the unsigned
+installer and Portable ZIP. Use a fresh test profile. Upgrading a production
+profile is unsupported.
+
+### Dependencies
+- Updated notification dependencies and moved Linux D-Bus integration to
+  zbus 6.9.0. The Windows single-instance implementation remains unchanged.
 
 ### Added
 - Experimental SIP over TLS and SDES-SRTP for G.711 audio. New accounts
@@ -153,7 +158,6 @@ Windows x64 alpha candidate. Publication and upgrade approval are pending.
 ## Initial development baseline — 2026-02-27
 
 This date records the first development baseline using version `0.1.0`.
-The public alpha release date is still open.
 
 ### Added
 - Initial Calltrix desktop SIP softphone baseline.

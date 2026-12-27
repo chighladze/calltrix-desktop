@@ -4,13 +4,17 @@ Calltrix is a free, [MIT-licensed](LICENSE) desktop SIP softphone built with
 Tauri, Rust, React and TypeScript. It connects to your existing SIP account
 for voice calls and messages.
 
-**Windows x64 alpha.** The [v0.1.0 release notes](docs/releases/v0.1.0.md)
-are a draft. The candidate packages are unsigned. Windows may warn you when
+**Windows x64 public alpha.** Read the [v0.1.0 release notes](docs/releases/v0.1.0.md)
+before testing. Both Windows packages are unsigned. Windows may warn you when
 you run them. TLS and SRTP are experimental. Use a fresh profile and a
 test account on a trusted test network. Avoid sensitive calls, messages
 and PINs in this alpha.
 
 ## Choose a Windows package
+
+Use the **v0.1.0** pre-release on [GitHub Releases](https://github.com/chighladze/calltrix-desktop/releases)
+when available. Keep your production profile separate. If the release or
+its checksums are missing, wait for the verified packages.
 
 | Package | How to use it | Where data lives |
 | --- | --- | --- |
@@ -37,7 +41,7 @@ permissions and how to keep your profile when upgrading.
 
 ### Code signing policy
 
-The v0.1.0 candidate is unsigned. Signing and publication each need separate
+The v0.1.0 alpha is unsigned. Signing and publication each need separate
 maintainer approval. The [SignPath integration](docs/SIGNPATH.md) is disabled.
 See the [release process](docs/RELEASE_PROCESS.md) and the
 [privacy policy](docs/SECURITY_MODEL.md#privacy-policy).
