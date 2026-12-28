@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppSettings } from "../types";
 import { accountApi, settingsApi } from "../utils/api";
 import { getDialerReadiness } from "../utils/dialerReadiness";
+import { getRegistrationStatusAction, toggleRegistrationStatus } from "../utils/registrationStatusToggle";
 import { useAccountStore } from "./accountStore";
 
 vi.mock("../utils/api", () => ({
@@ -23,6 +24,55 @@ beforeEach(() => {
 });
 
 describe("SIP disconnection evidence", () => {
+  it("allows a retry after a rejected disconnect whose terminal event never arrived", async () => {
+    const store = useAccountStore.getState();
+    store.updateRegistrationStatus("a", "registered");
+    await expect(store.runRegistrationCommand("a", "go-offline", async () => {
+      store.applyRegistrationEvent("a", "unregistering", "");
+      throw new Error("private IPC detail");
+    })).rejects.toThrow();
+    expect(store.getStatus("a")).toBe("unregisterFailed");
+    expect(getRegistrationStatusAction(store.getStatus("a"))).toBe("go-offline");
+    expect(useAccountStore.getState().pendingRegistrationActions.size).toBe(0);
+    expect(useAccountStore.getState().unregisterFailureMessages.get("a")).toContain("Could not confirm");
+  });
+
+  it("keeps the safe SIP reason and does not retry automatically for a queued switch", async () => {
+    const store = useAccountStore.getState();
+    useAccountStore.setState({ selectedAccountId: "a", registrationStatuses: { a: "registered" } });
+    const pending = deferred();
+    const changing = store.runRegistrationCommand("a", "go-offline", () => pending.promise);
+    store.setSelectedAccountId("b");
+    store.applyRegistrationEvent("a", "unregisterFailed", "SIP 503");
+    pending.reject(new Error("private IPC detail"));
+    await expect(changing).rejects.toThrow();
+    expect(useAccountStore.getState()).toMatchObject({ selectedAccountId: "a", queuedSelectionId: null });
+    expect(store.getStatus("a")).toBe("unregisterFailed");
+    expect(useAccountStore.getState().unregisterFailureMessages.get("a")).toContain("SIP 503");
+    expect(accountApi.unregister).not.toHaveBeenCalled();
+    expect(settingsApi.patch).not.toHaveBeenCalled();
+  });
+
+  it.each(["unregistered", "error"])("keeps a newer %s event on a late switch rejection", async status => {
+    const store = useAccountStore.getState();
+    const message = "TLS connection closed. Reconnect to continue.";
+    const pending = deferred();
+    vi.mocked(accountApi.unregister).mockReturnValue(pending.promise);
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      useAccountStore.setState({ selectedAccountId: "a", registrationStatuses: { a: "registered" } });
+      store.setSelectedAccountId("b");
+      store.applyRegistrationEvent("a", status, message);
+      pending.reject(new Error("late IPC failure"));
+      await vi.waitFor(() => expect(useAccountStore.getState().switchingAccountIds).toEqual([]));
+      expect(store.getStatus("a")).toEqual(status === "error" ? { error: { message } } : "unregistered");
+      expect(useAccountStore.getState().selectedAccountId).toBe(status === "error" ? "a" : "b");
+      expect(useAccountStore.getState().unregisterFailureMessages.has("a")).toBe(false);
+    } finally {
+      log.mockRestore();
+    }
+  });
+
   it.each(["event first", "command first"])("preserves the cause for the correct account with %s", async (order) => {
     const store = useAccountStore.getState();
     const pending = deferred();
@@ -89,6 +139,49 @@ describe("SIP disconnection evidence", () => {
 });
 
 describe("selected account transition", () => {
+  it("cancels a queued switch when the original account is selected again", async () => {
+    const store = useAccountStore.getState();
+    useAccountStore.setState({ selectedAccountId: "a" });
+    const pending = deferred();
+    const changing = store.runRegistrationCommand("a", "go-online", () => pending.promise);
+    store.setSelectedAccountId("b");
+    store.setSelectedAccountId("a");
+    store.applyRegistrationEvent("a", "registered", "");
+    pending.resolve();
+    await changing;
+    expect(useAccountStore.getState().selectedAccountId).toBe("a");
+    expect(accountApi.unregister).not.toHaveBeenCalled();
+    expect(settingsApi.patch).not.toHaveBeenCalled();
+  });
+
+  it.each(["registered", "unregistered"] as const)("honors a switch made while %s without a second disconnect", async status => {
+    const store = useAccountStore.getState();
+    useAccountStore.setState({ selectedAccountId: "a", registrationStatuses: { a: status } });
+    const pending = deferred();
+    const register = vi.fn(() => pending.promise);
+    vi.mocked(accountApi.unregister).mockResolvedValue(undefined);
+    if (status === "registered") vi.mocked(accountApi.unregister).mockReturnValueOnce(pending.promise);
+    const changing = store.runRegistrationCommand("a", getRegistrationStatusAction(status)!, () =>
+      toggleRegistrationStatus({
+        accountId: "a",
+        status,
+        inFlight: { current: false },
+        registerAccount: register,
+        updateRegistrationStatus: store.updateRegistrationStatus,
+        shouldRemainOnline: id => useAccountStore.getState().selectedAccountId === id,
+      }));
+    store.setSelectedAccountId("b");
+    expect(settingsApi.patch).not.toHaveBeenCalled();
+    expect(accountApi.unregister).toHaveBeenCalledTimes(status === "registered" ? 1 : 0);
+    pending.resolve();
+    await changing;
+    await vi.waitFor(() => expect(useAccountStore.getState().switchingAccountIds).toEqual([]));
+    expect(useAccountStore.getState().selectedAccountId).toBe("b");
+    expect(store.getStatus("a")).toBe("unregistered");
+    expect(accountApi.unregister).toHaveBeenCalledOnce();
+    expect(settingsApi.patch).toHaveBeenCalledExactlyOnceWith({ selectedAccountId: "b" });
+  });
+
   it.each([
     "TLS certificate verification failed. Check the SIP server name and certificate trust.",
     "TLS connection failed. Check the SIP server, TLS port and network.",
