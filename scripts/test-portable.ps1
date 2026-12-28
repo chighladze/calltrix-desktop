@@ -55,7 +55,7 @@ function Move-TestProfile([int]$Retries = 20) {
             $destination -cne "$scratch\relocated" -or (Test-Path -LiteralPath $destination)) {
             throw 'Invalid relocation.'
         }
-        # WebView can still have open handles. Use one same-volume rename.
+        # Use one same-volume rename, including when retrying transient locks.
         # Move-Item may fall back to moving children and leave a split profile.
         try {
             [IO.Directory]::Move($source, $destination)
@@ -66,6 +66,48 @@ function Move-TestProfile([int]$Retries = 20) {
                 !(Test-Path -LiteralPath $source -PathType Container) -or
                 (Test-Path -LiteralPath $destination)) { throw }
             Start-Sleep -Milliseconds 500
+        }
+    }
+}
+# Prove the closed test folder is free of file locks before editing fixtures.
+# Do not print paths, move individual files or change sharing/permissions.
+function Test-ProfileReleased([string]$Folder) {
+    Assert-Scratch
+    foreach ($file in Get-ChildItem -LiteralPath $Folder -File -Recurse -Force) {
+        try {
+            [IO.File]::Open($file.FullName, 'Open', 'Read', 'None').Dispose()
+        } catch {
+            if (($_.Exception.GetBaseException().HResult -band 0xffff) -notin 5,32,33) { throw }
+            return $false
+        }
+    }
+    return $true
+}
+# Capture only this launch's WebView2 descendants while the host is alive.
+# A clean host exit does not mean that the browser has closed its profile.
+function Get-TestWebViews([Diagnostics.Process]$App) {
+    $since = $App.StartTime.AddMilliseconds(-1)
+    $children = @(Get-CimInstance -ClassName Win32_Process -OperationTimeoutSec 5 -Filter "Name='msedgewebview2.exe'" `
+        -Property ProcessId,ParentProcessId,CreationDate | Where-Object { $_.CreationDate -ge $since })
+    $ids = @($App.Id)
+    do {
+        $next = @($children | Where-Object { $_.ParentProcessId -in $ids -and $_.ProcessId -notin $ids } |
+            ForEach-Object { [int]$_.ProcessId })
+        $ids += $next
+    } while ($next.Count)
+    foreach ($childId in $ids) {
+        if ($childId -eq $App.Id) { continue }
+        $child = $null
+        try {
+            $child = [Diagnostics.Process]::GetProcessById($childId)
+            if ($child.ProcessName -eq 'msedgewebview2' -and !$child.HasExited) {
+                $child
+                $child = $null # Caller owns this handle until the wait finishes.
+            }
+        } catch [ArgumentException], [InvalidOperationException] {
+            # A short-lived process can exit between the snapshot and lookup.
+        } finally {
+            if ($child) { $child.Dispose() }
         }
     }
 }
@@ -90,6 +132,7 @@ function Invoke-TestLaunch([string]$Folder, [string]$Digest) {
     foreach ($key in 'APPDATA','LOCALAPPDATA','TEMP','TMP') {
         $info.Environment[$key] = [IO.Directory]::CreateDirectory((Join-Path $scratch "isolated-$key")).FullName
     }
+    $webViews = @()
     $app = [Diagnostics.Process]::Start($info)
     try {
         $clock = [Diagnostics.Stopwatch]::StartNew()
@@ -104,14 +147,32 @@ function Invoke-TestLaunch([string]$Folder, [string]$Digest) {
             if ($clock.Elapsed.TotalSeconds -gt 45) { throw 'Portable startup timed out.' }
         } until ($ready)
         Start-Sleep -Seconds 2
+        $webViews = @(Get-TestWebViews $app)
+        if (!$webViews.Count) { throw 'No WebView2 child process was observed.' }
         if (!$app.CloseMainWindow() -or !$app.WaitForExit(20000)) { throw 'Graceful window close failed.' }
         if ($app.ExitCode -ne 0) { throw 'Portable did not exit cleanly.' }
+        # Bound the entire wait. Never stop or kill any browser process.
+        $stop = [Diagnostics.Stopwatch]::StartNew()
+        $remaining = @($webViews | Where-Object { !$_.HasExited }).Count
+        foreach ($view in $webViews) {
+            if (!$view.WaitForExit([Math]::Max(0, [int](30000 - $stop.ElapsedMilliseconds)))) {
+                throw 'WebView2 did not release the test session within 30 seconds after Calltrix exited.'
+            }
+        }
+        Write-Host "PASS: Observed WebView2 children exited ($remaining processes still running at host exit, $($stop.ElapsedMilliseconds) ms wait)."
+        $wait = [Diagnostics.Stopwatch]::StartNew()
+        while (!(Test-ProfileReleased $Folder)) {
+            if ($wait.ElapsedMilliseconds -ge 30000) { throw 'Files in the closed Portable folder remain locked.' }
+            Start-Sleep -Milliseconds 250
+        }
+        Write-Host "PASS: Closed Portable files available for exclusive read after $($wait.ElapsedMilliseconds) ms."
     } finally {
         # Only the Process object returned by this launch may be closed.
         if (!$app.HasExited) {
             [void]$app.CloseMainWindow()
             if (!$app.WaitForExit(5000)) { $app.Kill(); [void]$app.WaitForExit(5000) }
         }
+        foreach ($view in $webViews) { $view.Dispose() }
         $app.Dispose()
     }
     Assert-Quiet
@@ -173,6 +234,7 @@ try {
         $locked = [IO.File]::OpenRead((Join-Path $folder 'data\calltrix.db'))
         try {
             try {
+                if (Test-ProfileReleased $folder) { throw 'An open database was reported as released.' }
                 $null = Move-TestProfile -Retries 0
                 throw 'Expected an open child file to block relocation.'
             } catch {
@@ -181,6 +243,7 @@ try {
             if ((Test-Path -LiteralPath (Join-Path $scratch 'relocated')) -or
                 (Get-FileHash -LiteralPath $exe).Hash -ne $digest) { throw 'Partial relocation.' }
         } finally { $locked.Dispose() }
+        if (!(Test-ProfileReleased $folder)) { throw 'Closed fixture files still locked.' }
         $moved = Move-TestProfile
         if (!(Test-Path -LiteralPath "$moved\Calltrix-Portable\data\calltrix.db" -PathType Leaf)) {
             throw 'Missing relocated test database.'
