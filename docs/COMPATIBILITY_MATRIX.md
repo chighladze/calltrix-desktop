@@ -189,6 +189,10 @@ traffic, identifying details and recordings out of the report.
   on a dual-transport registrar. Interrupt the auxiliary stream and verify
   that UDP stays registered. Check that a TCP-only account cannot fall
   back to UDP on refusal.
+- Go online and then offline twice. Test a registrar that still lists the
+  contact on the first removal response. Confirm that the status settles
+  on **Offline** if the next query shows removal, or offers **Retry** if the
+  contact remains active. Verify that a second device stays registered.
 - Register using a trusted certificate, refresh, send a test MESSAGE and
   unregister. Try an untrusted certificate and a wrong server name.
   Confirm registration fails before SIP authentication and no UDP retry
