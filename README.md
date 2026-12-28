@@ -138,10 +138,10 @@ from a fresh checkout. The final step creates `src-tauri/target/windows-packages
 with the installer, portable ZIP, checksums and release manifest.
 
 Both packages include the [MIT license](LICENSE) and
-[third-party notices](THIRD_PARTY_NOTICES.txt). The five call tones in
-`public/sounds/` are synthesized locally. To regenerate the MP3 files,
-install FFmpeg with `libmp3lame` and run `node scripts/generate-sounds.mjs`.
-Normal builds use the included files.
+[third-party notices](THIRD_PARTY_NOTICES.txt). Normal builds use the MP3
+files in `public/sounds/`. To regenerate the four call progress tones, install
+FFmpeg with `libmp3lame` and run `node scripts/generate-sounds.mjs`. The script
+leaves the bundled incoming ringtone (`incoming.mp3`) unchanged.
 
 ## Help and project documentation
 
