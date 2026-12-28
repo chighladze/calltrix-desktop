@@ -185,6 +185,13 @@ traffic, identifying details and recordings out of the report.
   Check for one separate window with no duplicated actions, a long caller
   name, keyboard focus preferences, a second call and the recovery card
   after a window failure.
+- With a disposable profile, repeat three incoming calls at compact size.
+  Let each ring for 20 seconds, resize the main window and open and cancel
+  Transfer. Verify that the same card stays above ordinary windows until
+  an action completes or the caller hangs up. Repeat with a recovery
+  notice expanded. During a final test call, close the main window and
+  check that the process and all call windows exit. Reopen that profile
+  and check for an unexpected incomplete-session warning.
 - With UDP + TCP, check a small request and a MESSAGE over 1,300 bytes
   on a dual-transport registrar. Interrupt the auxiliary stream and verify
   that UDP stays registered. Check that a TCP-only account cannot fall

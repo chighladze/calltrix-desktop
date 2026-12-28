@@ -125,16 +125,22 @@ keeps the same window alive. The card closes when the call is answered,
 declined or redirected, or when the caller hangs up.
 
 The main window matches each WebView label to its parent window label.
-One incomplete list or temporary placement failure cannot replace an open
-card. Two consecutive checks must confirm a missing window before a retry,
-or an unusable layout before the controls move into the main window.
+If the display layout is changing when the card first opens, Calltrix
+tries the same window again after 250 ms without reactivating the main
+window. A visible card stays open during short bursts of resize events.
+The layout must remain unusable across checks at least 1.5 seconds apart
+before Calltrix moves the controls into the main window.
+
+To replace a missing card, Calltrix must miss it on two snapshots and
+confirm that the native window for that call is unavailable. A temporary
+error reading the monitor or the list of WebViews cannot close a live card.
 After a reload, the main window
 reuses a surviving incoming card and rechecks its position. Moving, resizing
 or restoring the main window also triggers a position check. While Answer is
 pending, Calltrix defers moving the card into the main window. If the card
 reports a pending action and disappears, Calltrix restores the controls in
-the main window after two checks find the card missing and a fresh snapshot
-requested after the first check shows the call is ringing. Recovery never
+the main window after a native check confirms the card is gone and a fresh
+snapshot requested after the first miss shows the call is ringing. Recovery never
 replays the action or clears a command still pending in the main window.
 
 If no work area can fit the call or the window fails to open after a retry,
@@ -143,6 +149,12 @@ or in its open dialog for the rest of
 that ringing call. This includes Call Number, History Settings and Call Details
 in Call History. When **Bring to Front on Incoming Call** is enabled, Calltrix
 also requests restoration of the minimized main window if the card fails to open.
+
+Closing the main window ends the session even if an incoming window is
+open or still loading. Closing an incoming window leaves the main app
+running. **Startup recovery** can appear if Calltrix could not verify
+the last shutdown or write its startup record. Check the current calls
+and audio devices. Dismissing the notice leaves calls and settings intact.
 
 Main-window recovery rejects minimized or offscreen saved positions. A renderer
 error boundary offers a reload action that does not request a SIP or media reset.
