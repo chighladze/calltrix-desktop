@@ -265,21 +265,26 @@ describe("compact Dialer workflow", () => {
     expect(callApi.make).not.toHaveBeenCalled();
   });
 
-  it("dismisses incoming error presentation with Escape without clearing an unconfirmed call guard", async () => {
+  it("leaves failed answers to the popup and keeps the dialer blocked while confirmation is pending", async () => {
     await mount();
+    edit("2002");
+    expect(button("Call").props.disabled).toBe(false);
     act(() => useCallStore.getState().addActiveCall({ ...active("3003"), direction: "incoming", state: "ringing" }));
     act(() => {
       useCallStore.setState({ answerUnconfirmedCallIds: [42] });
       publishIncomingCallActionUpdate({ callId: 42, action: "answer", phase: "failed", message: "Could not answer the incoming call." });
     });
-    const dialog = renderer!.root.find(node => node.type === "div" && node.props.role === "alertdialog");
-    expect(dialog.props["aria-describedby"]).toBeTruthy();
+    expect(button("Answer incoming call")).toBeUndefined();
+    expect(button("Call").props.disabled).toBe(true);
+    expect(renderer!.root.findAllByProps({ role: "alertdialog" })).toHaveLength(0);
+    await click("Call");
     const event = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
     act(() => { document.dispatchEvent(event); });
-    expect(event.defaultPrevented).toBe(true);
+    expect(event.defaultPrevented).toBe(false);
     expect(renderer!.root.findAllByProps({ role: "alertdialog" })).toHaveLength(0);
     expect(useCallStore.getState().answerUnconfirmedCallIds).toEqual([42]);
     expect(callApi.make).not.toHaveBeenCalled();
+    expect(useCallStore.getState().dialInput).toBe("2002");
   });
 
   it("retries failed Redial history and keeps Contact bound to the current input", async () => {

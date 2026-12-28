@@ -26,6 +26,7 @@ import {
   setPreCallSpeakerMute,
 } from "../utils/callMutePreference";
 import { stopAllSounds } from "../utils/callSounds";
+import { getOpenIncomingCallPopups } from "../utils/callPopupLifecycle";
 import {
   publishIncomingCallActionUpdate,
   reduceIncomingCallActionUpdate,
@@ -34,6 +35,7 @@ import {
 import { CallHistoryPage } from "./CallHistoryPage";
 import { ContactsPage } from "./ContactsPage";
 import { DialerPage } from "./DialerPage";
+import { InlineIncomingCall } from "./IncomingCallWindow";
 
 const desktop = vi.hoisted(() => ({
   listeners: new Map<string, (event: { payload: unknown }) => void>(),
@@ -50,6 +52,12 @@ vi.mock("@tauri-apps/api/webviewWindow", () => ({
     },
   }),
   WebviewWindow: { getByLabel: async () => null },
+}));
+
+// Simulate window enumeration failure unless a test supplies a native window.
+vi.mock("../utils/callPopupLifecycle", () => ({
+  getOpenIncomingCallPopups: vi.fn(),
+  closeIncomingCallPopupReliably: vi.fn(async () => true),
 }));
 
 // Native audio is outside these component/IPC-boundary regressions.
@@ -149,8 +157,9 @@ function CallRoutes() {
   const location = useLocation();
   const navigate = useNavigate();
   useAnswerHotkey();
-  useSipEvents();
+  const inlineCalls = useSipEvents();
   return createElement(Fragment, null,
+    ...inlineCalls.map(call => createElement(InlineIncomingCall, { key: call.callId, call })),
     createElement(OutgoingCallStatus, {
       showActiveCall: location.pathname !== "/",
       onReturnToCall: () => navigate("/"),
@@ -202,6 +211,7 @@ beforeEach(() => {
   useAccountStore.setState({ accounts: [{ ...account }], selectedAccountId: account.id,
     registrationStatuses: { [account.id]: "registered" } });
   useAppStore.setState({ settings: { ...settings }, videoAvailable: false });
+  vi.mocked(getOpenIncomingCallPopups).mockRejectedValue(new Error("Window enumeration unavailable"));
   setup = deferred<number>();
   vi.spyOn(callApi, "make").mockImplementation(() => setup.promise);
   vi.spyOn(callApi, "hangup").mockResolvedValue();
@@ -730,12 +740,38 @@ describe("CT-02 active-call recovery", () => {
     ]);
   });
 
+  it("keeps only the emergency card actionable when popup discovery fails", async () => {
+    const ringing = snapshotCall({ direction: "incoming", state: "ringing", connectedAt: null });
+    vi.mocked(callApi.getActiveCalls).mockResolvedValue([ringing]);
+    await mountAt("/");
+    expect(button("Call").props.disabled).toBe(true);
+    expect(button("Answer").props.disabled).toBe(false);
+    expect(button("Decline").props.disabled).toBe(false);
+    expect(button("Transfer call").props.disabled).toBe(false);
+    expect(renderer!.root.findAllByProps({ "aria-label": "Answer incoming call" })).toHaveLength(0);
+    await click("Answer");
+    expect(callApi.answer).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the original call controls when another incoming call has a native window", async () => {
+    const ringing = snapshotCall({ callId: 1002, id: "1002", direction: "incoming", state: "ringing", connectedAt: null });
+    const popup = { label: "incoming-call-1002", close: vi.fn(async () => {}), onMoved: vi.fn(async () => vi.fn()) };
+    vi.mocked(getOpenIncomingCallPopups).mockResolvedValue(new Map([[ringing.callId, popup]]));
+    const original = snapshotCall();
+    vi.mocked(callApi.getActiveCalls).mockResolvedValue([ringing, original]);
+    await mountAt("/");
+    expect(renderer!.root.findAllByProps({ "aria-label": "Answer incoming call" })).toHaveLength(0);
+    await click("Hang up");
+    expect(vi.mocked(callApi.hangup).mock.calls).toEqual([[original.callId, undefined]]);
+    expect(callApi.answer).not.toHaveBeenCalled();
+  });
+
   it("keeps a cross-window answer pending in the main UI until the connected SIP event", async () => {
     const ringing = snapshotCall({ direction: "incoming", state: "ringing", connectedAt: null });
     vi.mocked(callApi.getActiveCalls).mockResolvedValue([ringing]);
     vi.mocked(callApi.answer).mockRejectedValueOnce(`Call ${ringing.callId} answer is already in progress`);
     await mountAt("/");
-    await click("Answer incoming call");
+    await click("Answer");
     expect(button(/Answer result unconfirmed/).props.disabled).toBe(true);
     expect(JSON.stringify(renderer!.toJSON())).not.toContain("Answer Failed");
     expect(incomingActionFeedback()).toBe("answer:active");
@@ -745,19 +781,33 @@ describe("CT-02 active-call recovery", () => {
     expect(button("Hang up").props.disabled).not.toBe(true);
   });
 
-  it("keeps the connecting answer guarded and ignores late sibling feedback after connection", async () => {
+  it.each(["/", "/history"])("keeps native incoming actions out of %s through connecting and ignores late sibling feedback", async path => {
     const ringing = snapshotCall({ direction: "incoming", state: "ringing", connectedAt: null });
     vi.mocked(callApi.getActiveCalls).mockResolvedValue([ringing]);
-    await mountAt("/");
+    const popup = { label: "incoming-call-1001", close: vi.fn(async () => {}), onMoved: vi.fn(async () => vi.fn()) };
+    vi.mocked(getOpenIncomingCallPopups).mockResolvedValue(new Map([[ringing.callId, popup]]));
+    await mountAt(path);
+    const assertNoIncomingControls = () => {
+      const actions = renderer!.root.findAll(node => node.type === "button" &&
+        /^(Answer|Decline|Transfer|Hang up)/.test(node.props["aria-label"] ?? node.props.title ?? ""));
+      expect(actions).toHaveLength(0);
+    };
+    assertNoIncomingControls();
+    if (path === "/") expect(button("Call").props.disabled).toBe(true);
     await emitState(ringing.callId, "connecting");
+    assertNoIncomingControls();
+    const answerStatus = () => renderer!.root.find(node =>
+      node.props.role === "status" && textContent(node).includes("Answer"));
+    expect(answerStatus().props["aria-busy"]).toBe(true);
     const feedback = (phase: "pending" | "unconfirmed") => act(async () => {
       publishIncomingCallActionUpdate({ callId: ringing.callId, action: "answer", phase });
     });
     await feedback("pending");
-    expect(button("Answer").props.disabled).toBe(true);
-    expect(button("Answer").props["aria-busy"]).toBe(true);
+    assertNoIncomingControls();
+    expect(answerStatus().props["aria-busy"]).toBe(true);
     await feedback("unconfirmed");
-    expect(button(/Answer result unconfirmed/).props["aria-busy"]).toBe(false);
+    assertNoIncomingControls();
+    expect(answerStatus().props["aria-busy"]).toBe(false);
     expect(renderer!.root.findAllByProps({ role: "status" }).some(node => textContent(node).includes("Answer result unconfirmed"))).toBe(true);
     await emitState(ringing.callId, "connected");
     await feedback("pending");
@@ -782,23 +832,28 @@ describe("CT-02 active-call recovery", () => {
     vi.mocked(callApi.getActiveCalls).mockResolvedValue([next]);
     await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
     await pending(first.callId);
-    expect(button("Answer incoming call").props.disabled).toBe(false);
+    await act(async () => {
+      publishIncomingCallActionUpdate({ callId: first.callId, action: "answer", phase: "failed", message: "Previous call failed." });
+    });
+    expect(renderer!.root.findAllByProps({ role: "alert" })).toHaveLength(0);
+    expect(button("Answer").props.disabled).toBe(false);
     await pending(next.callId);
     await pending(first.callId);
-    const busy = button("Answer incoming call");
+    const busy = button("Answer");
     expect(busy.props["aria-busy"]).toBe(true);
     await act(async () => { busy.props.onClick(); });
     expect(callApi.answer).not.toHaveBeenCalled();
     await act(async () => { publishIncomingCallActionUpdate({ callId: next.callId, action: "answer", phase: "failed", message: "Could not open the call audio devices." }); });
-    const dismiss = renderer!.root.find(node => node.type === "button" && node.children.includes("OK"));
-    await act(async () => { dismiss.props.onClick(); });
-    await click("Answer incoming call");
+    expect(textContent(renderer!.root.findByProps({ role: "alert" }))).toContain("Could not open the call audio devices.");
+    await click("Answer");
     expect(callApi.answer).toHaveBeenCalledWith(next.callId, false, undefined, { microphoneMuted: false, speakerMuted: false });
   });
 
   it("keeps a timed-out Answer blocked through connecting until an established snapshot", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {});
     const ringing = snapshotCall({
+      id: "2004",
+      callId: 2004,
       direction: "incoming",
       state: "ringing",
       connectedAt: null,
@@ -808,7 +863,7 @@ describe("CT-02 active-call recovery", () => {
     vi.mocked(callApi.answer).mockReturnValueOnce(backend.promise);
 
     await mountAt("/");
-    await click("Answer incoming call");
+    await click("Answer");
     await act(async () => {
       await vi.advanceTimersByTimeAsync(15_000);
     });

@@ -4,11 +4,6 @@ import { callApi } from "./api";
 import { getCallSpeakerMute, getPendingCallMute, getPreCallMute, getPreCallSpeakerMute } from "./callMutePreference";
 import { publishIncomingCallActionUpdate, subscribeToIncomingCallActionUpdates } from "./incomingCallActionChannel";
 
-export type PrimaryCallAction =
-  | { kind: "answer"; callId: number }
-  | { kind: "hangup"; callId: number }
-  | { kind: "call" };
-
 type AnswerResult = "answered" | "handledElsewhere";
 
 interface InFlightAnswer {
@@ -50,31 +45,6 @@ function answerWithinTimeout(request: Promise<AnswerResult>): Promise<AnswerResu
       },
     );
   });
-}
-
-export function shouldKeepIncomingAnswerError(
-  errorCallId: number,
-  ringingCallId: number | undefined,
-): boolean {
-  return ringingCallId !== undefined && errorCallId === ringingCallId;
-}
-
-export function resolvePrimaryCallAction(calls: ActiveCall[]): PrimaryCallAction {
-  const ringingIncomingCall = calls.find(
-    (call) => call.direction === "incoming" && call.state === "ringing",
-  );
-  if (ringingIncomingCall) {
-    return { kind: "answer", callId: ringingIncomingCall.callId };
-  }
-
-  const activeCall = calls.find(
-    (call) => call.state !== "idle" && call.state !== "disconnected",
-  );
-  if (activeCall) {
-    return { kind: "hangup", callId: activeCall.callId };
-  }
-
-  return { kind: "call" };
 }
 
 export function getIncomingAnswerError(error: unknown): string {
