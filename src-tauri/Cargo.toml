@@ -57,7 +57,7 @@ rusqlite = { version = "0.41.1", features = ["bundled", "fallible_uint"] }
 
 # Windows low-latency timer, private storage and early startup errors
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.59", features = [
+windows-sys = { version = "0.101", features = [
     "Win32_Foundation",
     "Win32_Media",
     "Win32_Security",
