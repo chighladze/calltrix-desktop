@@ -23,6 +23,7 @@ use super::types::{
     LocalInviteOperation, LocalInvitePurpose, SipCall,
 };
 use super::SipEngine;
+use super::USER_AGENT;
 
 #[derive(Clone, PartialEq, Eq)]
 struct InviteResponseKey {
@@ -1053,7 +1054,7 @@ impl SipEngine {
              {authorization_header}: {auth_line}\r\n\
              Allow: INVITE, ACK, CANCEL, BYE, MESSAGE, OPTIONS\r\n\
              Content-Type: application/sdp\r\n\
-             User-Agent: Calltrix/0.1.0\r\n\
+             User-Agent: {USER_AGENT}\r\n\
              Content-Length: {sdp_len}\r\n\r\n{sdp}",
             sdp_len = sdp.len(),
         );

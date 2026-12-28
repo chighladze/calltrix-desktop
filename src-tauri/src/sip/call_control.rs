@@ -29,6 +29,7 @@ use super::types::{
     CachedInviteResponse, LocalInviteOperation, LocalInvitePurpose, SipCall, TlsAnswerMedia,
 };
 use super::validation::{normalize_dial_target, validate_account};
+use super::USER_AGENT;
 use super::{SipEngine, SipEvent};
 
 const OUTGOING_CALL_SETUP_TIMEOUT: Duration = Duration::from_secs(64);
@@ -355,7 +356,7 @@ impl SipEngine {
              Contact: <sip:{user}@{ip}:{port}>\r\n\
              Allow: INVITE, ACK, CANCEL, BYE, MESSAGE, OPTIONS\r\n\
              Content-Type: application/sdp\r\n\
-             User-Agent: Calltrix/0.1.0\r\n\
+             User-Agent: {USER_AGENT}\r\n\
              Content-Length: {sdp_len}\r\n\r\n{sdp}",
                 display = account.display_name,
                 user = account.username,
@@ -551,7 +552,7 @@ impl SipEngine {
                                  To: <{remote_uri}>\r\n\
                                  Call-ID: {call_id_h}\r\n\
                                  CSeq: {cseq} CANCEL\r\n\
-                                 User-Agent: Calltrix/0.1.0\r\n\
+                                 User-Agent: {USER_AGENT}\r\n\
                                  Content-Length: 0\r\n\r\n",
                                 request_uri = attempt.request_uri,
                                 remote_uri = call.remote_uri,
@@ -867,7 +868,7 @@ impl SipEngine {
                  Contact: <sip:{local_user}@{ip}:{port}>\r\n\
                  Allow: INVITE, ACK, CANCEL, BYE, MESSAGE, OPTIONS\r\n\
                  Content-Type: application/sdp\r\n\
-                 User-Agent: Calltrix/0.1.0\r\n\
+                 User-Agent: {USER_AGENT}\r\n\
                  Content-Length: {sdp_len}\r\n\r\n{sdp}",
                 sdp_len = sdp.len(),
             );
@@ -1019,7 +1020,7 @@ impl SipEngine {
                      To: <{remote_uri}>\r\n\
                      Call-ID: {call_id_h}\r\n\
                      CSeq: {invite_cseq} CANCEL\r\n\
-                     User-Agent: Calltrix/0.1.0\r\n\
+                     User-Agent: {USER_AGENT}\r\n\
                      Content-Length: 0\r\n\r\n",
                     request_uri = attempt.request_uri,
                     remote_uri = call.remote_uri,
@@ -1056,7 +1057,7 @@ impl SipEngine {
                      To: {to_hdr};tag={local_tag}\r\n\
                      Call-ID: {call_id_h}\r\n\
                      CSeq: {invite_cseq} INVITE\r\n\
-                     User-Agent: Calltrix/0.1.0\r\n\
+                     User-Agent: {USER_AGENT}\r\n\
                      Content-Length: 0\r\n\r\n",
                     local_tag = call.local_tag,
                     call_id_h = call.call_id_header,
@@ -1247,7 +1248,7 @@ impl SipEngine {
                  CSeq: {cseq} INVITE\r\n\
                  Contact: <sip:{user}@{ip}:{port}>\r\n\
                  Content-Type: application/sdp\r\n\
-                 User-Agent: Calltrix/0.1.0\r\n\
+                 User-Agent: {USER_AGENT}\r\n\
                  Content-Length: {sdp_len}\r\n\r\n{sdp}",
                 user = call.local_user,
                 domain = call.local_domain,

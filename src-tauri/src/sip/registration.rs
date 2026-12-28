@@ -19,6 +19,7 @@ use super::parsing::{extract_header, extract_param, extract_single_header, heade
 use super::state::try_send_sip_event;
 use super::transaction::{generate_branch, generate_tag};
 use super::validation::{validate_account, MAX_REGISTER_EXPIRY_SECS, MIN_REGISTER_EXPIRY_SECS};
+use super::USER_AGENT;
 use super::{SipEngine, SipEvent};
 
 const INITIAL_REGISTER_SEND_TIMEOUT: Duration = Duration::from_secs(5);
@@ -1282,7 +1283,7 @@ impl SipEngine {
              {auth_line}\
              Expires: {expires}\r\n\
              Allow: INVITE, ACK, CANCEL, BYE, MESSAGE, OPTIONS\r\n\
-             User-Agent: Calltrix/0.1.0\r\n\
+             User-Agent: {USER_AGENT}\r\n\
                Content-Length: 0\r\n\r\n",
             rport = self.via_rport_param(),
         )

@@ -11,6 +11,7 @@ use super::parsing::{
 use super::transaction::{build_stateless_response, generate_branch};
 use super::types::{claim_confirmed_dialog_termination, SipCall};
 use super::SipEngine;
+use super::USER_AGENT;
 
 #[derive(Debug)]
 struct ParsedDialogRequest<'a> {
@@ -345,7 +346,7 @@ impl SipEngine {
                 Some((call_id, call)) => {
                     let cancel_to = format!("{};tag={}", parsed.to, call.local_tag);
                     let cancel_ok = format!(
-                        "SIP/2.0 200 OK\r\n{via_headers}From: {from}\r\nTo: {cancel_to}\r\nCall-ID: {call_id_h}\r\nCSeq: {cancel_cseq}\r\nUser-Agent: Calltrix/0.1.0\r\nContent-Length: 0\r\n\r\n",
+                        "SIP/2.0 200 OK\r\n{via_headers}From: {from}\r\nTo: {cancel_to}\r\nCall-ID: {call_id_h}\r\nCSeq: {cancel_cseq}\r\nUser-Agent: {USER_AGENT}\r\nContent-Length: 0\r\n\r\n",
                         via_headers = parsed.via_headers,
                         from = parsed.from,
                         call_id_h = parsed.call_id,
@@ -365,7 +366,7 @@ impl SipEngine {
                              To: {invite_to};tag={local_tag}\r\n\
                              Call-ID: {call_id_h}\r\n\
                              CSeq: {invite_cseq} INVITE\r\n\
-                             User-Agent: Calltrix/0.1.0\r\n\
+                             User-Agent: {USER_AGENT}\r\n\
                              Content-Length: 0\r\n\r\n",
                             local_tag = call.local_tag,
                             call_id_h = call.call_id_header,
@@ -468,7 +469,7 @@ impl SipEngine {
              To: <{remote_uri}>{to_tag}\r\n\
              Call-ID: {call_id_h}\r\n\
              CSeq: {cseq} BYE\r\n\
-             User-Agent: Calltrix/0.1.0\r\n\
+             User-Agent: {USER_AGENT}\r\n\
              Content-Length: 0\r\n\r\n",
             user = call.local_user.as_str(),
             domain = call.local_domain.as_str(),
@@ -524,7 +525,7 @@ impl SipEngine {
              To: <{remote_uri}>{to_tag}\r\n\
              Call-ID: {call_id_h}\r\n\
              CSeq: {invite_cseq} ACK\r\n\
-             User-Agent: Calltrix/0.1.0\r\n\
+             User-Agent: {USER_AGENT}\r\n\
              Content-Length: 0\r\n\r\n",
             user = call.local_user,
             domain = call.local_domain,

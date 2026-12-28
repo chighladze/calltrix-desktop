@@ -143,6 +143,10 @@ async fn tcp_authenticates_and_rings_on_the_same_connection_without_using_udp() 
     let mut peer = BufReader::new(tcp);
     let request = read_packet(&mut peer).await;
     assert!(request.starts_with("REGISTER "));
+    assert_eq!(
+        super::parsing::extract_header(&request, "User-Agent"),
+        Some(concat!("Calltrix/", env!("CARGO_PKG_VERSION")))
+    );
     assert!(request.contains(&format!("Via: SIP/2.0/TCP {endpoint};")));
     let contact = format!("Contact: <sip:1001@{endpoint};transport=tcp>");
     assert!(request.contains(&contact));

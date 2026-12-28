@@ -3,6 +3,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use super::parsing::{
     collect_via_headers, extract_param, extract_single_header, extract_tag_from_to,
 };
+use super::USER_AGENT;
 
 pub(super) fn generate_tag() -> String {
     format!("{:08x}", rand::random::<u32>())
@@ -55,7 +56,7 @@ pub(super) fn build_stateless_response(msg: &str, status: u16, reason: &str) -> 
          To: {tagged_to}\r\n\
          Call-ID: {call_id}\r\n\
          CSeq: {cseq}\r\n\
-         User-Agent: Calltrix/0.1.0\r\n\
+         User-Agent: {USER_AGENT}\r\n\
          Content-Length: 0\r\n\r\n"
     ))
 }
@@ -75,7 +76,7 @@ pub(super) fn build_invite_not_acceptable_response(
          To: {to_header};tag={local_tag}\r\n\
          Call-ID: {call_id}\r\n\
          CSeq: {invite_cseq} INVITE\r\n\
-         User-Agent: Calltrix/0.1.0\r\n\
+         User-Agent: {USER_AGENT}\r\n\
          Content-Length: 0\r\n\r\n"
     )
 }
@@ -96,7 +97,7 @@ pub(super) fn build_in_dialog_invite_error_response(
          To: {to_header}\r\n\
          Call-ID: {call_id}\r\n\
          CSeq: {invite_cseq} INVITE\r\n\
-         User-Agent: Calltrix/0.1.0\r\n\
+         User-Agent: {USER_AGENT}\r\n\
          Content-Length: 0\r\n\r\n"
     )
 }

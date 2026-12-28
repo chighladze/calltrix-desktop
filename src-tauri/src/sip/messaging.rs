@@ -22,6 +22,7 @@ use super::types::{CachedMessageResponse, InboundMessageTransactionKey};
 use super::validation::{
     normalize_dial_target, validate_account, validate_message_content, MAX_MESSAGE_BYTES,
 };
+use super::USER_AGENT;
 use super::{SipEngine, SipEvent};
 
 const OUTBOUND_MESSAGE_TIMEOUT: Duration = Duration::from_secs(32);
@@ -308,7 +309,7 @@ impl SipEngine {
              CSeq: 1 MESSAGE\r\n\
              Contact: <sip:{user}@{ip}:{port}>\r\n\
              Content-Type: text/plain; charset=utf-8\r\n\
-             User-Agent: Calltrix/0.1.0\r\n\
+             User-Agent: {USER_AGENT}\r\n\
              Content-Length: {content_len}\r\n\r\n{content}",
             display = account.display_name,
             user = account.username,

@@ -1,9 +1,9 @@
 import react from "@vitejs/plugin-react";
 import path from "path";
 import { defineConfig } from "vite";
+import { version as appVersion } from "./package.json";
 
 const host = process.env.TAURI_DEV_HOST;
-const appVersion = process.env.npm_package_version ?? "0.1.0";
 const buildDate = new Date().toISOString();
 
 // https://vitejs.dev/config/

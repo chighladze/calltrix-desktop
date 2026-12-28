@@ -33,6 +33,7 @@ use super::types::{
     IncomingInviteDisposition, LocalInviteOperation, SipCall, SipEvent,
 };
 use super::SipEngine;
+use super::USER_AGENT;
 
 const INCOMING_RING_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -413,7 +414,7 @@ impl SipEngine {
                      To: {to};tag={local_tag}\r\n\
                      Call-ID: {call_id_h}\r\n\
                      CSeq: {invite_cseq} INVITE\r\n\
-                     User-Agent: Calltrix/0.1.0\r\n\
+                     User-Agent: {USER_AGENT}\r\n\
                      Content-Length: 0\r\n\r\n"
                 );
                 let _ = socket.try_send_to(reject.as_bytes(), src);
@@ -430,7 +431,7 @@ impl SipEngine {
                      To: {to};tag={local_tag}\r\n\
                      Call-ID: {call_id_h}\r\n\
                      CSeq: {invite_cseq} INVITE\r\n\
-                     User-Agent: Calltrix/0.1.0\r\n\
+                     User-Agent: {USER_AGENT}\r\n\
                      Content-Length: 0\r\n\r\n"
                 );
                 let _ = socket.try_send_to(reject.as_bytes(), src);
@@ -449,7 +450,7 @@ impl SipEngine {
                          To: {to};tag={local_tag}\r\n\
                          Call-ID: {call_id_h}\r\n\
                         CSeq: {invite_cseq} INVITE\r\n\
-                         User-Agent: Calltrix/0.1.0\r\n\
+                         User-Agent: {USER_AGENT}\r\n\
                          Content-Length: 0\r\n\r\n"
                     );
                     let _ = socket.try_send_to(reject.as_bytes(), src);
@@ -469,7 +470,7 @@ impl SipEngine {
                          To: {to};tag={local_tag}\r\n\
                          Call-ID: {call_id_h}\r\n\
                         CSeq: {invite_cseq} INVITE\r\n\
-                         User-Agent: Calltrix/0.1.0\r\n\
+                         User-Agent: {USER_AGENT}\r\n\
                          Content-Length: 0\r\n\r\n"
                     );
                     let _ = socket.try_send_to(reject.as_bytes(), src);
@@ -527,7 +528,7 @@ impl SipEngine {
              To: {to};tag={local_tag}\r\n\
              Call-ID: {call_id_h}\r\n\
                CSeq: {invite_cseq} INVITE\r\n\
-             User-Agent: Calltrix/0.1.0\r\n\
+             User-Agent: {USER_AGENT}\r\n\
              Content-Length: 0\r\n\r\n"
         );
         let _ = socket.try_send_to(trying.as_bytes(), src);
@@ -541,7 +542,7 @@ impl SipEngine {
              Call-ID: {call_id_h}\r\n\
                CSeq: {invite_cseq} INVITE\r\n\
              Contact: <sip:{local_user}@{ip}:{port}>\r\n\
-             User-Agent: Calltrix/0.1.0\r\n\
+             User-Agent: {USER_AGENT}\r\n\
              Content-Length: 0\r\n\r\n"
         );
         let _ = socket.try_send_to(ringing.as_bytes(), src);
@@ -568,7 +569,7 @@ impl SipEngine {
              To: {to};tag={local_tag}\r\n\
              Call-ID: {call_id_h}\r\n\
              CSeq: {invite_cseq} INVITE\r\n\
-             User-Agent: Calltrix/0.1.0\r\n\
+             User-Agent: {USER_AGENT}\r\n\
              Content-Length: 0\r\n\r\n"
         );
 
@@ -821,7 +822,7 @@ impl SipEngine {
                      CSeq: {request_cseq} INVITE\r\n\
                      Contact: <sip:{local_user}@{ip}:{port}>\r\n\
                      Content-Type: application/sdp\r\n\
-                     User-Agent: Calltrix/0.1.0\r\n\
+                     User-Agent: {USER_AGENT}\r\n\
                      Content-Length: {sdp_len}\r\n\r\n{sdp}",
                     local_user = call.local_user.as_str(),
                     sdp_len = sdp.len(),

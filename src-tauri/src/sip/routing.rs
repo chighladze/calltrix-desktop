@@ -7,6 +7,7 @@ use tracing::{debug, error, info, warn};
 
 use super::parsing::{collect_via_headers, extract_header, extract_single_header};
 use super::SipEngine;
+use super::USER_AGENT;
 
 const MAX_SIP_DATAGRAM_BYTES: usize = 32 * 1024;
 const REGISTRATION_KEEP_ALIVE_PAYLOAD: &[u8] = b"\r\n\r\n";
@@ -181,7 +182,7 @@ impl SipEngine {
         }
 
         let response = format!(
-            "SIP/2.0 200 OK\r\n{via_headers}From: {from}\r\nTo: {to}\r\nCall-ID: {call_id_h}\r\nCSeq: {cseq}\r\nAllow: INVITE, ACK, CANCEL, BYE, MESSAGE, OPTIONS\r\nUser-Agent: Calltrix/0.1.0\r\nContent-Length: 0\r\n\r\n"
+            "SIP/2.0 200 OK\r\n{via_headers}From: {from}\r\nTo: {to}\r\nCall-ID: {call_id_h}\r\nCSeq: {cseq}\r\nAllow: INVITE, ACK, CANCEL, BYE, MESSAGE, OPTIONS\r\nUser-Agent: {USER_AGENT}\r\nContent-Length: 0\r\n\r\n"
         );
         let _ = socket.try_send_to(response.as_bytes(), src);
     }

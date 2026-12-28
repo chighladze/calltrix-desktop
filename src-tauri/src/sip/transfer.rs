@@ -24,6 +24,7 @@ use super::types::{
 };
 use super::validation::normalize_transfer_target;
 use super::SipEngine;
+use super::USER_AGENT;
 
 const REFER_T1: Duration = Duration::from_millis(500);
 const REFER_T2: Duration = Duration::from_secs(4);
@@ -627,7 +628,7 @@ impl SipEngine {
              Call-ID: {call_id_header}\r\n\
              CSeq: {cseq} BYE\r\n\
              {auth_line}\
-             User-Agent: Calltrix/0.1.0\r\n\
+             User-Agent: {USER_AGENT}\r\n\
              Content-Length: 0\r\n\r\n",
             request_uri = routing.request_uri,
             route_headers = routing.route_headers,
@@ -1046,7 +1047,7 @@ fn build_refer_request(parts: ReferRequestParts<'_>) -> String {
          Refer-To: <{target_uri}>\r\n\
          {auth_line}\
          Allow: INVITE, ACK, CANCEL, BYE, REFER, NOTIFY, MESSAGE, OPTIONS\r\n\
-         User-Agent: Calltrix/0.1.0\r\n\
+         User-Agent: {USER_AGENT}\r\n\
          Content-Length: 0\r\n\r\n",
         request_uri = parts.request_uri,
         route_headers = parts.route_headers,
@@ -1541,7 +1542,7 @@ pub(super) fn build_incoming_redirect_response(parts: IncomingRedirectResponsePa
          Call-ID: {call_id_h}\r\n\
          CSeq: {invite_cseq} INVITE\r\n\
          Contact: <{forward_uri}>\r\n\
-         User-Agent: Calltrix/0.1.0\r\n\
+         User-Agent: {USER_AGENT}\r\n\
          Content-Length: 0\r\n\r\n",
         incoming_via = parts.incoming_via,
         from_hdr = parts.from_hdr,

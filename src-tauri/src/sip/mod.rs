@@ -1,6 +1,8 @@
 // SIP engine implementation.
 // Handles registration, call signaling, media negotiation, and related SIP features.
 
+const USER_AGENT: &str = concat!("Calltrix/", env!("CARGO_PKG_VERSION"));
+
 mod answer;
 mod auth;
 mod call_control;
