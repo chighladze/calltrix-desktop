@@ -35,7 +35,7 @@ export function CallEncryptionLabel({ call }: { call: Pick<ActiveCall, "state" |
       </span>
     );
   }
-  if (call.mediaSecurity !== "tlsRtp" && call.mediaSecurity !== "udpRtp") {
+  if (call.mediaSecurity !== "tlsRtp" && call.mediaSecurity !== "udpRtp" && call.mediaSecurity !== "tcpRtp") {
     return <span role="status" className="text-[11px] text-surface-400">Security unknown</span>;
   }
   return (

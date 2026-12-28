@@ -11,15 +11,25 @@ Use a trusted test network. Review the [connection setting](../README.md#connect
 before going online. The active call view and compact call bar show the
 protection reported for a connected or held call. **TLS + SRTP** means
 encrypted signaling and audio to your provider. **Audio unencrypted**
-means only signaling uses TLS. **Unencrypted** applies to UDP and plain RTP.
+means only signaling uses TLS. **Unencrypted** applies to UDP, TCP and
+UDP + TCP with plain RTP. Hover over the title bar status or focus it
+with the keyboard to read the full warning.
 If you see **Security unknown**, treat the call as unprotected.
+
+## Receive a call
+
+Use Answer, Decline or Transfer in the separate incoming window. Calltrix
+can place it over the main window when space is limited. Turn off
+**Bring to Front on Incoming Call** to avoid requesting keyboard focus.
+The configured answer shortcut works once its setting has loaded.
+If a window cannot be shown, a recovery card keeps the actions available.
 
 ## Place a call
 
 1. Add a SIP account in Settings if none exists, then choose it from the account
-   selector. The text below the selector explains whether it is ready. Call is
-   available only when the selected account is enabled, uses supported options,
-   and is Online.
+   selector. Check the status in the title bar. If **Call** is unavailable,
+   hover over it to see why. The selected account must be enabled, use
+   supported options and be Online.
 2. Type a number or use the keypad. Use **Clear number** or Backspace to edit
    it. Press **Call** or Enter to submit. An incoming call takes priority over
    starting another outgoing call.

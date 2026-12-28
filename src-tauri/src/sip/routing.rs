@@ -7,6 +7,7 @@ use tracing::{debug, error, info, warn};
 
 use super::parsing::{collect_via_headers, extract_header, extract_single_header};
 use super::SipEngine;
+use super::USER_AGENT;
 
 const MAX_SIP_DATAGRAM_BYTES: usize = 32 * 1024;
 const REGISTRATION_KEEP_ALIVE_PAYLOAD: &[u8] = b"\r\n\r\n";
@@ -29,8 +30,12 @@ fn due_registration_keep_alive_targets(
             }
 
             context.last_keep_alive_at = now;
-            context.server_addr
+            let auxiliary = context
+                .mixed_tcp
+                .filter(|peer| context.owns_mixed_flow(*peer));
+            Some(context.server_addr.into_iter().chain(auxiliary))
         })
+        .flatten()
         .collect()
 }
 
@@ -177,7 +182,7 @@ impl SipEngine {
         }
 
         let response = format!(
-            "SIP/2.0 200 OK\r\n{via_headers}From: {from}\r\nTo: {to}\r\nCall-ID: {call_id_h}\r\nCSeq: {cseq}\r\nAllow: INVITE, ACK, CANCEL, BYE, MESSAGE, OPTIONS\r\nUser-Agent: Calltrix/0.1.0\r\nContent-Length: 0\r\n\r\n"
+            "SIP/2.0 200 OK\r\n{via_headers}From: {from}\r\nTo: {to}\r\nCall-ID: {call_id_h}\r\nCSeq: {cseq}\r\nAllow: INVITE, ACK, CANCEL, BYE, MESSAGE, OPTIONS\r\nUser-Agent: {USER_AGENT}\r\nContent-Length: 0\r\n\r\n"
         );
         let _ = socket.try_send_to(response.as_bytes(), src);
     }
@@ -230,6 +235,7 @@ mod tests {
             via_branch: "z9hG4bK-synthetic".to_string(),
             server_addr: Some("127.0.0.1:5060".parse().unwrap()),
             pending_unregister,
+            querying_removal: false,
             unregister_failed: false,
             binding_uncertain: false,
             unregister_confirmation: None,
@@ -237,6 +243,7 @@ mod tests {
             re_register_generation: 1,
             requested_register_expiry_secs: 300,
             tls_binding_until: None,
+            mixed_tcp: None,
             last_completed_cseq: Some(1),
             last_provisional_cseq: None,
             transaction_notify: std::sync::Arc::new(tokio::sync::Notify::new()),
@@ -264,6 +271,26 @@ mod tests {
 
         assert_eq!(targets, vec!["127.0.0.1:5060".parse().unwrap()]);
         assert!(due_registration_keep_alive_targets(&mut registrations, now).is_empty());
+    }
+
+    #[test]
+    fn mixed_keep_alive_includes_only_the_current_auxiliary_connection() {
+        let now = Instant::now();
+        let mut ctx = registration_context("mixed", 5, true, false, now - Duration::from_secs(5));
+        ctx.account.transport = Transport::UdpTcp;
+        let udp = ctx.server_addr.unwrap();
+        let tcp = "[fd43:5443::1:7f00:1]:5060".parse().unwrap();
+        ctx.mixed_tcp = Some(tcp);
+        let mut registrations = HashMap::from([("mixed".to_string(), ctx)]);
+        assert_eq!(
+            due_registration_keep_alive_targets(&mut registrations, now),
+            [udp, tcp]
+        );
+        registrations.get_mut("mixed").unwrap().mixed_tcp = None;
+        assert_eq!(
+            due_registration_keep_alive_targets(&mut registrations, now + Duration::from_secs(5)),
+            [udp]
+        );
     }
 
     #[test]

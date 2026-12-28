@@ -3,10 +3,8 @@ import { useAppStore } from "../store/appStore";
 import { useCallStore } from "../store/callStore";
 import { settingsApi } from "../utils/api";
 import {
-  DEFAULT_ANSWER_HOTKEY,
+  answerHotkeyFromKeyboardEvent,
   findRingingIncomingCall,
-  matchesAnswerHotkey,
-  normalizeAnswerHotkey,
 } from "../utils/answerHotkey";
 import { answerIncomingCall } from "../utils/incomingCallAnswer";
 import { subscribeToIncomingCallActionUpdates } from "../utils/incomingCallActionChannel";
@@ -63,7 +61,7 @@ export function useAnswerHotkey({
   );
 
   useEffect(() => {
-    if (settings || loadedHotkey) return undefined;
+    if (settings || loadedHotkey !== null) return undefined;
 
     let cancelled = false;
     settingsApi
@@ -71,14 +69,8 @@ export function useAnswerHotkey({
       .then((hotkey) => {
         if (!cancelled) setLoadedHotkey(hotkey);
       })
-      .catch((error: unknown) => {
-        if (cancelled) return;
-
-        if (onErrorRef.current) {
-          onErrorRef.current(error);
-        } else {
-          console.error("Failed to load answer hotkey settings:", error);
-        }
+      .catch(() => {
+        if (!cancelled) console.error("Failed to load answer shortcut.");
       });
 
     return () => {
@@ -86,12 +78,12 @@ export function useAnswerHotkey({
     };
   }, [loadedHotkey, settings]);
 
-  const configuredHotkey = normalizeAnswerHotkey(
-    settings?.answerHotkey ?? loadedHotkey ?? DEFAULT_ANSWER_HOTKEY,
-  );
+  // A focused popup must never answer on an assumed default before settings arrive.
+  const key = settings?.answerHotkey ?? loadedHotkey;
+  const configuredHotkey = typeof key === "string" ? key.trim().toUpperCase() : null;
 
   useEffect(() => {
-    if (!enabled) return undefined;
+    if (!enabled || !configuredHotkey) return undefined;
 
     let active = true;
 
@@ -99,7 +91,7 @@ export function useAnswerHotkey({
       if (
         inFlight.current ||
         isHotkeyCaptureTarget(event.target) ||
-        !matchesAnswerHotkey(event, configuredHotkey)
+        answerHotkeyFromKeyboardEvent(event) !== configuredHotkey
       ) {
         return;
       }
@@ -137,7 +129,7 @@ export function useAnswerHotkey({
           if (onErrorRef.current) {
             onErrorRef.current(error);
           } else {
-            console.error("Failed to answer incoming call using hotkey:", error);
+            console.error("Failed to answer incoming call using shortcut.");
           }
         })
         .finally(() => {

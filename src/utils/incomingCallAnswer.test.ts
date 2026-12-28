@@ -8,8 +8,6 @@ import {
   INCOMING_ANSWER_PENDING_TIMEOUT_MS,
   reconcileIncomingAnswerGuardStatus,
   reconcileIncomingAnswerGuards,
-  resolvePrimaryCallAction,
-  shouldKeepIncomingAnswerError,
 } from "./incomingCallAnswer";
 
 vi.mock("./api", () => ({
@@ -53,25 +51,6 @@ function activeCall(overrides: Partial<ActiveCall> = {}): ActiveCall {
   };
 }
 
-describe("resolvePrimaryCallAction", () => {
-  it("prioritizes a ringing incoming call over another active call", () => {
-    expect(
-      resolvePrimaryCallAction([
-        activeCall({ callId: 10 }),
-        activeCall({ callId: 11, direction: "incoming", state: "ringing" }),
-      ]),
-    ).toEqual({ kind: "answer", callId: 11 });
-  });
-
-  it("hangs up a non-ringing active call and otherwise places a call", () => {
-    expect(resolvePrimaryCallAction([activeCall({ callId: 20 })])).toEqual({
-      kind: "hangup",
-      callId: 20,
-    });
-    expect(resolvePrimaryCallAction([])).toEqual({ kind: "call" });
-  });
-});
-
 describe("incoming Answer feedback", () => {
   it("maps technical failures to privacy-safe retry messages", () => {
     expect(getIncomingAnswerError("RTP start failed: device details")).toContain(
@@ -86,12 +65,6 @@ describe("incoming Answer feedback", () => {
     expect(getIncomingAnswerError("sensitive backend detail")).toBe(
       "Could not answer the incoming call. Please try again.",
     );
-  });
-
-  it("keeps a retryable error only for the same ringing call", () => {
-    expect(shouldKeepIncomingAnswerError(42, 42)).toBe(true);
-    expect(shouldKeepIncomingAnswerError(42, 43)).toBe(false);
-    expect(shouldKeepIncomingAnswerError(42, undefined)).toBe(false);
   });
 });
 

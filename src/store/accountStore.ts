@@ -2,7 +2,7 @@ import { create } from "zustand";
 import type { Account, RegistrationStatus } from "../types";
 import { accountApi, settingsApi } from "../utils/api";
 import { registrationActionError, type RegistrationStatusAction } from "../utils/registrationStatusToggle";
-import { HANDOVER_UNCONFIRMED, isTlsRegistrationError, unregisterFailureMessage } from "../utils/sipRegistration";
+import { HANDOVER_UNCONFIRMED, isStreamRegistrationError, unregisterFailureMessage } from "../utils/sipRegistration";
 import { useAppStore } from "./appStore";
 
 interface AccountStore {
@@ -14,6 +14,7 @@ interface AccountStore {
   pendingRegistrationActions: ReadonlyMap<string, RegistrationStatusAction>;
 
   selectedAccountId: string | null;
+  queuedSelectionId: string | null;
 
   setAccounts: (accounts: Account[]) => void;
   setSelectedAccountId: (id: string) => void;
@@ -36,6 +37,13 @@ function setUnregisterFailure(
   return next;
 }
 
+function persistSelection(id: string) {
+  // Settings serializes this patch with saves from other components.
+  void settingsApi.patch({ selectedAccountId: id })
+    .then(savedSettings => useAppStore.getState().setSettings(savedSettings))
+    .catch(() => console.error("Failed to save selected SIP account."));
+}
+
 export const useAccountStore = create<AccountStore>((set, get) => ({
   accounts: [],
   registrationStatuses: {},
@@ -44,16 +52,26 @@ export const useAccountStore = create<AccountStore>((set, get) => ({
   switchingAccountIds: [],
   pendingRegistrationActions: new Map(),
   selectedAccountId: null,
+  queuedSelectionId: null,
 
   setAccounts: (accounts) => set(state => ({
     accounts,
+    queuedSelectionId: accounts.some(account => account.id === state.queuedSelectionId)
+      ? state.queuedSelectionId : null,
     unregisterFailureMessages: new Map(
       [...state.unregisterFailureMessages].filter(([id]) => accounts.some(account => account.id === id)),
     ),
   })),
   setSelectedAccountId: (id) => {
     const previousId = get().selectedAccountId;
-    if (!id || previousId === id || get().switchingAccountIds.length > 0) return;
+    if (!id || get().switchingAccountIds.length > 0) return;
+    if (previousId && get().pendingRegistrationActions.has(previousId)) {
+      // The in-flight command still owns this selection and any late cleanup.
+      // A second unregister could race it or retry an unconfirmed removal.
+      set({ queuedSelectionId: previousId === id ? null : id });
+      return;
+    }
+    if (previousId === id) return;
 
     const shouldUnregister = Boolean(previousId && !get().switchingAccountIds.includes(previousId));
     set((state) => ({
@@ -67,11 +85,7 @@ export const useAccountStore = create<AccountStore>((set, get) => ({
         : state.unregisterFailureMessages,
     }));
 
-    // Persist only the changed field. The settings API serializes this
-    // read-modify-write with saves from every other component.
-    settingsApi.patch({ selectedAccountId: id }).then((savedSettings) => {
-      useAppStore.getState().setSettings(savedSettings);
-    }).catch(() => console.error("Failed to save selected SIP account."));
+    persistSelection(id);
 
     if (previousId && shouldUnregister) {
       void accountApi.unregister(previousId)
@@ -81,14 +95,18 @@ export const useAccountStore = create<AccountStore>((set, get) => ({
           }
         })
         .catch(() => {
-          get().updateRegistrationStatus(previousId, "unregisterFailed");
+          const status = get().getStatus(previousId);
+          if (status === "unregistered") return;
+          if (status === "unregistering") {
+            get().updateRegistrationStatus(previousId, "unregisterFailed");
+          }
           // Keep the account whose Offline state is unconfirmed selected so
           // its status control offers a direct retry before another account
           // can be connected.
-          set({ selectedAccountId: previousId });
-          void settingsApi.patch({ selectedAccountId: previousId })
-            .then(savedSettings => useAppStore.getState().setSettings(savedSettings))
-            .catch(() => console.error("Failed to restore selected SIP account."));
+          if (get().selectedAccountId === id) {
+            set({ selectedAccountId: previousId });
+            persistSelection(previousId);
+          }
           console.error("Could not confirm SIP account disconnection.");
         })
         .finally(() => set((state) => ({
@@ -96,7 +114,7 @@ export const useAccountStore = create<AccountStore>((set, get) => ({
         })));
     }
   },
-  clearSelectedAccount: () => set({ selectedAccountId: null }),
+  clearSelectedAccount: () => set({ selectedAccountId: null, queuedSelectionId: null }),
   setLoading: (loading) => set({ loading }),
 
   updateRegistrationStatus: (accountId, status, message) =>
@@ -134,7 +152,7 @@ export const useAccountStore = create<AccountStore>((set, get) => ({
     const intent = state.pendingRegistrationActions.get(id);
     // An offline snapshot has no failure details. Keep the reason until the
     // operator retries, edits the account or receives a new registration event.
-    if (status === "unregistered" && (intent === "go-online" || isTlsRegistrationError(current) ||
+    if (status === "unregistered" && (intent === "go-online" || isStreamRegistrationError(current) ||
       (typeof current === "object" && current.error.message === HANDOVER_UNCONFIRMED))) return;
     if (status === "registered" && (intent === "go-offline" || state.switchingAccountIds.includes(id))) return;
     state.updateRegistrationStatus(id, status);
@@ -154,6 +172,10 @@ export const useAccountStore = create<AccountStore>((set, get) => ({
           if (status !== "registered" && status !== "unregistering" && status !== "unregisterFailed") return state;
           if (state.unregisterFailureMessages.has(id)) return state;
           return {
+            // The final SIP event can be lost while the IPC result still arrives.
+            registrationStatuses: status === "unregistering"
+              ? { ...state.registrationStatuses, [id]: "unregisterFailed" as const }
+              : state.registrationStatuses,
             unregisterFailureMessages: setUnregisterFailure(
               state.unregisterFailureMessages, id, registrationActionError(action, error),
             ),
@@ -162,11 +184,19 @@ export const useAccountStore = create<AccountStore>((set, get) => ({
       }
       throw error;
     } finally {
+      const nextId = get().selectedAccountId === id ? get().queuedSelectionId : null;
+      const confirmedOffline = action === "go-offline" && get().getStatus(id) === "unregistered";
       set(state => {
         const pendingRegistrationActions = new Map(state.pendingRegistrationActions);
         pendingRegistrationActions.delete(id);
-        return { pendingRegistrationActions };
+        return {
+          pendingRegistrationActions,
+          queuedSelectionId: nextId ? null : state.queuedSelectionId,
+          selectedAccountId: nextId && confirmedOffline ? nextId : state.selectedAccountId,
+        };
       });
+      if (nextId && confirmedOffline) persistSelection(nextId);
+      else if (nextId && action === "go-online") get().setSelectedAccountId(nextId);
     }
   },
 

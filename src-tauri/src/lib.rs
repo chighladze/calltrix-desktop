@@ -212,11 +212,32 @@ fn read_log_tail_lines(path: &std::path::Path, max_lines: usize) -> Vec<String> 
 
 // ─── App Setup ────────────────────────────────────────────
 
-fn shutdown_main_window_state(app: &tauri::AppHandle, state: &AppState) {
-    if state
-        .notes_window_shutdown_started
-        .swap(true, Ordering::AcqRel)
-    {
+#[derive(Debug, PartialEq, Eq)]
+enum ShutdownAction {
+    Ignore,
+    Cleanup,
+    CleanupAndExit,
+}
+
+fn take_shutdown_action(started: &AtomicBool, destroyed_window: Option<&str>) -> ShutdownAction {
+    let action = match destroyed_window {
+        Some(MAIN_WINDOW_LABEL) => ShutdownAction::CleanupAndExit,
+        Some(_) => return ShutdownAction::Ignore,
+        None => ShutdownAction::Cleanup, // Tauri already requested exit.
+    };
+    if started.swap(true, Ordering::AcqRel) {
+        return ShutdownAction::Ignore;
+    }
+    action
+}
+
+fn shutdown_main_window_state(
+    app: &tauri::AppHandle,
+    state: &AppState,
+    destroyed_window: Option<&str>,
+) {
+    let action = take_shutdown_action(&state.notes_window_shutdown_started, destroyed_window);
+    if action == ShutdownAction::Ignore {
         return;
     }
     state.reminders.shutdown();
@@ -267,6 +288,12 @@ fn shutdown_main_window_state(app: &tauri::AppHandle, state: &AppState) {
     state.history_writer.wait_for_shutdown_staging();
     state.my_day.shutdown(&state.db);
     state.runtime_diagnostics.finish_shutdown();
+
+    if action == ShutdownAction::CleanupAndExit {
+        // A hidden or still-opening incoming popup can outlive main.
+        // Request normal exit without waiting for the last window.
+        app.exit(0);
+    }
 }
 
 fn activate_main_window(app: &tauri::AppHandle) -> bool {
@@ -348,11 +375,8 @@ pub fn run() {
                         }
                         return;
                     }
-                    if window.label() != "main" {
-                        return;
-                    }
                     if let Some(state) = window.try_state::<AppState>() {
-                        shutdown_main_window_state(window.app_handle(), &state);
+                        shutdown_main_window_state(window.app_handle(), &state, Some(window.label()));
                     }
                 }
                 _ => {}
@@ -849,7 +873,7 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(move |app, event| {
             if matches!(event, tauri::RunEvent::ExitRequested { .. } | tauri::RunEvent::Exit) {
-                if let Some(state) = app.try_state::<AppState>() { shutdown_main_window_state(app, &state); }
+                if let Some(state) = app.try_state::<AppState>() { shutdown_main_window_state(app, &state, None); }
             }
             if matches!(event, tauri::RunEvent::Exit) {
                 if let Some(runtime) = lifecycle.get() { runtime.complete_exit(); }
@@ -861,7 +885,37 @@ pub fn run() {
 mod event_target_tests {
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    use super::{take_pending_main_window_activation, MAIN_WINDOW_LABEL, SIP_EVENT_TARGET_LABEL};
+    use super::{
+        take_pending_main_window_activation, take_shutdown_action, ShutdownAction,
+        MAIN_WINDOW_LABEL, SIP_EVENT_TARGET_LABEL,
+    };
+
+    #[test]
+    fn only_main_destruction_requests_exit_once() {
+        use ShutdownAction::{CleanupAndExit, Ignore};
+
+        let started = AtomicBool::new(false);
+        for (window, expected) in [
+            (Some("incoming-call-42"), Ignore),
+            (Some("notes"), Ignore),
+            (Some("other"), Ignore),
+            (Some("main"), CleanupAndExit),
+            (None, Ignore),
+            (Some("main"), Ignore),
+        ] {
+            assert_eq!(take_shutdown_action(&started, window), expected);
+        }
+    }
+
+    #[test]
+    fn exit_before_main_destruction_does_not_request_exit_again() {
+        use ShutdownAction::{Cleanup, Ignore};
+
+        let started = AtomicBool::new(false);
+        assert_eq!(take_shutdown_action(&started, None), Cleanup);
+        assert_eq!(take_shutdown_action(&started, Some("main")), Ignore);
+        assert_eq!(take_shutdown_action(&started, None), Ignore);
+    }
 
     #[test]
     fn sip_event_bridge_is_scoped_to_the_main_window() {

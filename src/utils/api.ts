@@ -1,7 +1,10 @@
 
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
-import { TauriEvent, type UnlistenFn } from "@tauri-apps/api/event";
+import { PhysicalPosition } from "@tauri-apps/api/dpi";
+import { listen, TauriEvent, type UnlistenFn } from "@tauri-apps/api/event";
+import type { Window as TauriWindow } from "@tauri-apps/api/window";
+import { getIncomingCallIdForPopupLabel } from "./callPopupLabel";
 import type {
     Account,
     AccountPayload,
@@ -212,7 +215,32 @@ export const diagnosticsApi = {
 };
 
 
+// Tauri 2.12.5 serializes WebviewRef.window_label in Rust but the JS helper
+// reads windowLabel. Validate the parent before creating a window-scoped handle.
+type WebviewRef = { label: string; window_label?: string; windowLabel?: string };
+
+async function getIncomingPopupWindows(): Promise<Pick<TauriWindow, "label" | "close" | "onMoved">[]> {
+  const views = await invoke<WebviewRef[]>("plugin:webview|get_all_webviews");
+  return views.filter(({ label, window_label, windowLabel }) => {
+    if (typeof label !== "string" || getIncomingCallIdForPopupLabel(label) === null) return false;
+    const parent = window_label ?? windowLabel;
+    if (!parent || (window_label !== undefined && windowLabel !== undefined && window_label !== windowLabel)) {
+      throw new Error("Invalid incoming window identity");
+    }
+    return parent === label;
+  }).map(({ label }) => ({
+    label,
+    close: () => invoke<void>("plugin:window|close", { label }),
+    onMoved: handler => listen<PhysicalWindowPosition>(
+      TauriEvent.WINDOW_MOVED,
+      event => handler({ ...event, payload: new PhysicalPosition(event.payload.x, event.payload.y) }),
+      { target: { kind: "Window", label } },
+    ),
+  }));
+}
+
 export const windowApi = {
+  getIncomingPopupWindows,
   reportCallPopupLifecycle: (status: CallPopupLifecycleStatus) =>
     invoke<void>("report_call_popup_lifecycle", { status }),
 

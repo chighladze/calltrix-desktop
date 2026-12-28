@@ -2,28 +2,29 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 const {
   reportLifecycleMock,
-  getAllWebviewsMock,
+  invokeMock,
+  listenMock,
   getCurrentWebviewWindowMock,
-  getWebviewWindowByLabelMock,
 } = vi.hoisted(() => ({
   reportLifecycleMock: vi.fn(),
-  getAllWebviewsMock: vi.fn(),
+  invokeMock: vi.fn(),
+  listenMock: vi.fn(),
   getCurrentWebviewWindowMock: vi.fn(),
-  getWebviewWindowByLabelMock: vi.fn(),
 }));
 
-vi.mock("./api", () => ({
-  windowApi: { reportCallPopupLifecycle: reportLifecycleMock },
-}));
+vi.mock("./api", async importOriginal => {
+  const { windowApi } = await importOriginal<typeof import("./api")>();
+  return { windowApi: { ...windowApi, reportCallPopupLifecycle: reportLifecycleMock } };
+});
 
 vi.mock("@tauri-apps/api/webviewWindow", () => ({
   getCurrentWebviewWindow: getCurrentWebviewWindowMock,
 }));
-vi.mock("@tauri-apps/api/webview", () => ({
-  getAllWebviews: getAllWebviewsMock,
-  Webview: {
-    getByLabel: getWebviewWindowByLabelMock,
-  },
+vi.mock("@tauri-apps/api/core", async importOriginal => ({
+  ...await importOriginal<typeof import("@tauri-apps/api/core")>(), invoke: invokeMock,
+}));
+vi.mock("@tauri-apps/api/event", async importOriginal => ({
+  ...await importOriginal<typeof import("@tauri-apps/api/event")>(), listen: listenMock,
 }));
 
 import {
@@ -70,11 +71,9 @@ describe("call popup lifecycle identity", () => {
   beforeEach(() => {
     reportLifecycleMock.mockReset();
     reportLifecycleMock.mockResolvedValue(undefined);
-    getAllWebviewsMock.mockReset();
-    getAllWebviewsMock.mockResolvedValue([]);
+    invokeMock.mockReset().mockResolvedValue([]);
+    listenMock.mockReset().mockResolvedValue(() => {});
     getCurrentWebviewWindowMock.mockReset();
-    getWebviewWindowByLabelMock.mockReset();
-    getWebviewWindowByLabelMock.mockResolvedValue(null);
   });
 
   afterEach(() => {
@@ -96,25 +95,44 @@ describe("call popup lifecycle identity", () => {
     expect(getIncomingCallIdForPopupLabel("incoming-call-4294967295")).toBe(4294967295);
   });
 
-  it("uses the permitted webview list and closes only a matching parent window", async () => {
+  it.each(["window_label", "windowLabel"])("finds top-level popups with %s without targeting child views", async key => {
     vi.useFakeTimers();
-    const popup = { label: "incoming-call-42", close: vi.fn(), onMoved: vi.fn() };
-    const main = { label: "main", close: vi.fn() };
-    const view = { label: popup.label, window: popup, close: vi.fn() };
-    const mismatch = { label: "incoming-call-8", window: main };
-    getAllWebviewsMock.mockResolvedValue([mismatch, view, { label: "child", window: popup }]);
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke: invokeMock } });
+    const label = "incoming-call-42";
+    let open = true;
+    invokeMock.mockImplementation(async (command, args) => {
+      if (command === "plugin:webview|get_all_webviews") return [
+        { label: "main", [key]: "main" },
+        { label: "incoming-call-8", [key]: "main" },
+        { label: "child", [key]: label },
+        ...(open ? [{ label, [key]: label }] : []),
+      ];
+      if (command === "plugin:window|close" && args.label === label) open = false;
+    });
     const windows = await getOpenIncomingCallPopups();
     expect(windows.size).toBe(1);
-    expect(windows.get(42)).toBe(popup);
-    getWebviewWindowByLabelMock.mockResolvedValueOnce(mismatch);
+    expect(windows.get(42)?.label).toBe(label);
+    await windows.get(42)!.onMoved(vi.fn());
+    expect(listenMock).toHaveBeenCalledWith("tauri://move", expect.any(Function), {
+      target: { kind: "Window", label },
+    });
     const mismatchClose = closeIncomingCallPopupReliably(8);
     await vi.runAllTimersAsync();
     expect(await mismatchClose).toBe(true);
-    expect(main.close).not.toHaveBeenCalled();
-    getWebviewWindowByLabelMock.mockResolvedValueOnce(view).mockResolvedValueOnce(null);
+    expect(invokeMock.mock.calls.every(([name]) => name === "plugin:webview|get_all_webviews")).toBe(true);
     await expect(closeIncomingCallPopupReliably(42)).resolves.toBe(true);
-    expect(popup.close).toHaveBeenCalledOnce();
-    expect(view.close).not.toHaveBeenCalled();
+    expect(invokeMock.mock.calls.filter(([name]) => name !== "plugin:webview|get_all_webviews"))
+      .toEqual([["plugin:window|close", { label }]]);
+  });
+
+  it.each([
+    { label: "incoming-call-42" },
+    { label: "incoming-call-42", window_label: "main", windowLabel: "incoming-call-42" },
+  ])("treats a missing or conflicting parent identity as a failed lookup", async row => {
+    invokeMock.mockResolvedValue([row]);
+    await expect(getOpenIncomingCallPopups()).rejects.toThrow("Invalid incoming window identity");
+    expect(invokeMock).toHaveBeenCalledOnce();
+    expect(invokeMock).toHaveBeenCalledWith("plugin:webview|get_all_webviews");
   });
 
   it("requires the popup label kind to match its hash route", () => {

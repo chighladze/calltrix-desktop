@@ -4,26 +4,26 @@ Calltrix is a free, [MIT-licensed](LICENSE) desktop SIP softphone built with
 Tauri, Rust, React and TypeScript. It connects to your existing SIP account
 for voice calls and messages.
 
-**Windows x64 public alpha.** Read the [v0.1.0 release notes](docs/releases/v0.1.0.md)
-before testing. Both Windows packages are unsigned. Windows may warn you when
-you run them. TLS and SRTP are experimental. Use a fresh profile and a
+**Windows x64 public alpha.** Read the [v0.1.1 release notes](docs/releases/v0.1.1.md)
+before testing. New accounts default to **unencrypted UDP + RTP on port 5060**.
+TLS and SRTP are experimental. Use a fresh profile and a
 test account on a trusted test network. Avoid sensitive calls, messages
 and PINs in this alpha.
 
 ## Choose a Windows package
 
-Use the **v0.1.0** pre-release on [GitHub Releases](https://github.com/chighladze/calltrix-desktop/releases)
-when available. Keep your production profile separate. If the release or
-its checksums are missing, wait for the verified packages.
+Use the **v0.1.1** pre-release on [GitHub Releases](https://github.com/chighladze/calltrix-desktop/releases)
+when available. If the release or its checksums are missing, wait for the
+verified packages. For v0.1.0, follow the [original instructions](docs/releases/v0.1.0.md).
 
 | Package | How to use it | Where data lives |
 | --- | --- | --- |
-| `Calltrix-0.1.0-x64-Setup.exe` | Run the NSIS installer for your Windows user. | Your Windows user profile |
-| `Calltrix-0.1.0-x64-Portable.zip` | Extract the entire folder to a private, writable local NTFS drive and run `Calltrix.exe`. | A separate `data/` folder beside the executable |
+| `Calltrix-0.1.1-x64-Setup.exe` | Run the NSIS installer for your Windows user. | Your Windows user profile |
+| `Calltrix-0.1.1-x64-Portable.zip` | Extract the entire folder to a private, writable local NTFS drive and run `Calltrix.exe`. | A separate `data/` folder beside the executable |
 
 Both editions use Microsoft Edge WebView2. The installer can download the
 runtime if missing. Portable requires it to be present. Before running either
-package, [check its SHA-256 digest and review the limitations](docs/releases/v0.1.0.md).
+package, [check its SHA-256 digest](docs/releases/v0.1.1.md#choose-and-verify-one-package).
 
 ### Calltrix Portable
 
@@ -41,7 +41,8 @@ permissions and how to keep your profile when upgrading.
 
 ### Code signing policy
 
-The v0.1.0 alpha is unsigned. Signing and publication each need separate
+Unsigned packages are planned for v0.1.1. Windows may warn you when
+you run them. Signing and publication each need separate
 maintainer approval. The [SignPath integration](docs/SIGNPATH.md) is disabled.
 See the [release process](docs/RELEASE_PROCESS.md) and the
 [privacy policy](docs/SECURITY_MODEL.md#privacy-policy).
@@ -50,17 +51,29 @@ See the [release process](docs/RELEASE_PROCESS.md) and the
 
 1. In Settings, choose **Add SIP account**. Enter the server name your
    phone system administrator gave you and the test account credentials.
-2. Under **Registrar → Connection security**, keep **TLS + SRTP** if the
+2. Under **Registrar → SIP transport and security**, choose **TLS + SRTP** if the
    server supports SDES-SRTP. Use the suggested port unless your administrator
    specifies another one. Save, select the account and go online.
 3. Place a test call. **Online** confirms registration. Check the label on
    the connected call to see how the audio is protected.
 
+If the status changes to **Retry** while going offline, your account settings
+are still saved. The server has not confirmed disconnection. Hover over the
+button or focus it with the keyboard for details. Select **Retry** to request
+disconnection again. Wait for **Offline** before switching accounts.
+
 | Setting | Suggested port | Connected call label | Protection |
 | --- | --- | --- | --- |
-| TLS + SRTP (default for new accounts) | 5061 | TLS + SRTP | SIP, messages and audio encrypted to your provider |
+| UDP + RTP (new account default in v0.1.1) | 5060 | Unencrypted | Signaling, messages and audio sent in the clear |
+| TCP + RTP | 5060 | Unencrypted | Same exposure over a TCP signaling connection |
+| UDP + TCP | 5060 | Unencrypted | Selects signaling transport by request size. Audio uses plain RTP |
 | TLS only | 5061 | Audio unencrypted | SIP and messages encrypted to the server |
-| UDP + RTP | 5060 | Unencrypted | Signaling, messages and audio sent in the clear |
+| TLS + SRTP (recommended) | 5061 | TLS + SRTP | SIP, messages and audio encrypted to your provider |
+
+The [published v0.1.0 packages](docs/releases/v0.1.0.md) still default to
+TLS + SRTP and do not include TCP or mixed mode. Keep test profiles separate.
+Review the [rollback precautions](docs/releases/v0.1.1.md#upgrading-and-rolling-back)
+before returning to v0.1.0.
 
 Calltrix keeps existing accounts unchanged and never switches to a weaker
 mode after an error. **Security unknown** means the app could not confirm
@@ -70,7 +83,9 @@ if registration or calls fail.
 
 ## Features
 
-- IPv4 SIP registration over TLS or UDP and basic call handling
+- IPv4 SIP registration over UDP, TCP or TLS and basic call handling
+- A separate incoming window with Answer, Decline and Transfer. If it cannot
+  open, the main app shows recovery controls.
 - Active call controls (hold, mute, and SIP INFO DTMF)
 - Contacts and call history management
 - [My Day](docs/MY_DAY.md) with local SIP sessions, call statistics, hourly activity and reminders
@@ -88,16 +103,16 @@ if registration or calls fail.
 - Messaging requires an online account. Incoming messages are limited to
   dialable senders in its SIP domain. Use a separate account to change the
   server, port, SIP transport or identity once the account has messages.
-- no cleartext TCP, optional SRTP, DTLS-SRTP, ICE, STUN or outbound proxy routing
+- no optional SRTP, DTLS-SRTP, ICE, STUN or outbound proxy routing
 - no unattended automatic answer, automatic forwarding, local call recording,
   video calls or conference mixer
 - blind REFER transfer for connected or held calls, with provider
   interoperability still to be verified. Attended transfer is unavailable
-- new incoming SIP requests must arrive over the registered TLS connection
-  or, for UDP accounts, from the resolved registrar IP. They must target
+- new incoming SIP requests must arrive over the account's TCP or TLS connection
+  or, for UDP registrations, from the resolved registrar IP. They must target
   the registered account or its Contact address
 
-An attacker on an untrusted network could observe or spoof UDP SIP or
+An attacker on an untrusted network could observe or tamper with plain SIP or
 plain RTP. Registrar IP checks cannot authenticate a peer. See the
 [compatibility matrix](docs/COMPATIBILITY_MATRIX.md) for the full limits.
 Windows x64 is the only packaging target for this alpha. Compatibility with
@@ -128,10 +143,10 @@ from a fresh checkout. The final step creates `src-tauri/target/windows-packages
 with the installer, portable ZIP, checksums and release manifest.
 
 Both packages include the [MIT license](LICENSE) and
-[third-party notices](THIRD_PARTY_NOTICES.txt). The five call tones in
-`public/sounds/` are synthesized locally. To regenerate the MP3 files,
-install FFmpeg with `libmp3lame` and run `node scripts/generate-sounds.mjs`.
-Normal builds use the included files.
+[third-party notices](THIRD_PARTY_NOTICES.txt). Normal builds use the MP3
+files in `public/sounds/`. To regenerate the four call progress tones, install
+FFmpeg with `libmp3lame` and run `node scripts/generate-sounds.mjs`. The script
+leaves the bundled incoming ringtone (`incoming.mp3`) unchanged.
 
 ## Help and project documentation
 

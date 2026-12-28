@@ -33,6 +33,7 @@ use super::types::{
     IncomingInviteDisposition, LocalInviteOperation, SipCall, SipEvent,
 };
 use super::SipEngine;
+use super::USER_AGENT;
 
 const INCOMING_RING_TIMEOUT: Duration = Duration::from_secs(120);
 
@@ -65,10 +66,10 @@ struct ParsedInviteEnvelope<'a> {
     body: &'a str,
 }
 
-fn parse_invite_envelope_for_transport(
-    msg: &str,
-    tls: bool,
-) -> Result<ParsedInviteEnvelope<'_>, InviteEnvelopeError> {
+fn parse_invite_envelope_for_transport<'a>(
+    msg: &'a str,
+    expected_via: &str,
+) -> Result<ParsedInviteEnvelope<'a>, InviteEnvelopeError> {
     let mut request_line = msg
         .lines()
         .next()
@@ -88,9 +89,11 @@ fn parse_invite_envelope_for_transport(
     }
 
     let via = extract_header(msg, "Via").ok_or(InviteEnvelopeError::BadRequest)?;
-    if !via.split_whitespace().next().is_some_and(|transport| {
-        transport.eq_ignore_ascii_case(if tls { "SIP/2.0/TLS" } else { "SIP/2.0/UDP" })
-    }) {
+    if !via
+        .split_whitespace()
+        .next()
+        .is_some_and(|transport| transport.eq_ignore_ascii_case(expected_via))
+    {
         return Err(InviteEnvelopeError::BadRequest);
     }
     let via_branch = extract_param(via, "branch")
@@ -190,20 +193,21 @@ impl SipEngine {
     // ---------- Incoming Requests ----------
 
     pub(super) fn handle_incoming_invite_or_reinvite(self: &Arc<Self>, msg: &str, src: SocketAddr) {
-        let envelope = match parse_invite_envelope_for_transport(msg, super::wire::is_tls(src)) {
-            Ok(envelope) => envelope,
-            Err(error) => {
-                if self.is_trusted_signaling_peer(src) {
-                    let (status, reason) = error.response();
-                    if let (Some(socket), Some(response)) =
-                        (&self.socket, build_stateless_response(msg, status, reason))
-                    {
-                        let _ = socket.try_send_to(response.as_bytes(), src);
+        let envelope =
+            match parse_invite_envelope_for_transport(msg, super::wire::via_protocol(src)) {
+                Ok(envelope) => envelope,
+                Err(error) => {
+                    if self.is_trusted_signaling_peer(src) {
+                        let (status, reason) = error.response();
+                        if let (Some(socket), Some(response)) =
+                            (&self.socket, build_stateless_response(msg, status, reason))
+                        {
+                            let _ = socket.try_send_to(response.as_bytes(), src);
+                        }
                     }
+                    return;
                 }
-                return;
-            }
-        };
+            };
         let call_id_h = envelope.call_id;
         let from = envelope.from;
         let to = envelope.to;
@@ -250,13 +254,9 @@ impl SipEngine {
                                 == Some(envelope.via_branch.as_str())
                         })
                         .map(|cached| zeroize::Zeroizing::new(cached.response.clone()));
-                    let source_trusted = call.remote_addr.is_some_and(|remote| {
-                        if super::wire::is_tls(remote) {
-                            remote == src
-                        } else {
-                            remote.ip() == src.ip()
-                        }
-                    });
+                    let source_trusted = call
+                        .remote_addr
+                        .is_some_and(|remote| super::wire::matches_peer(remote, src));
                     (*id, disposition, cached_response, source_trusted)
                 })
         };
@@ -414,7 +414,7 @@ impl SipEngine {
                      To: {to};tag={local_tag}\r\n\
                      Call-ID: {call_id_h}\r\n\
                      CSeq: {invite_cseq} INVITE\r\n\
-                     User-Agent: Calltrix/0.1.0\r\n\
+                     User-Agent: {USER_AGENT}\r\n\
                      Content-Length: 0\r\n\r\n"
                 );
                 let _ = socket.try_send_to(reject.as_bytes(), src);
@@ -431,7 +431,7 @@ impl SipEngine {
                      To: {to};tag={local_tag}\r\n\
                      Call-ID: {call_id_h}\r\n\
                      CSeq: {invite_cseq} INVITE\r\n\
-                     User-Agent: Calltrix/0.1.0\r\n\
+                     User-Agent: {USER_AGENT}\r\n\
                      Content-Length: 0\r\n\r\n"
                 );
                 let _ = socket.try_send_to(reject.as_bytes(), src);
@@ -450,7 +450,7 @@ impl SipEngine {
                          To: {to};tag={local_tag}\r\n\
                          Call-ID: {call_id_h}\r\n\
                         CSeq: {invite_cseq} INVITE\r\n\
-                         User-Agent: Calltrix/0.1.0\r\n\
+                         User-Agent: {USER_AGENT}\r\n\
                          Content-Length: 0\r\n\r\n"
                     );
                     let _ = socket.try_send_to(reject.as_bytes(), src);
@@ -470,7 +470,7 @@ impl SipEngine {
                          To: {to};tag={local_tag}\r\n\
                          Call-ID: {call_id_h}\r\n\
                         CSeq: {invite_cseq} INVITE\r\n\
-                         User-Agent: Calltrix/0.1.0\r\n\
+                         User-Agent: {USER_AGENT}\r\n\
                          Content-Length: 0\r\n\r\n"
                     );
                     let _ = socket.try_send_to(reject.as_bytes(), src);
@@ -528,7 +528,7 @@ impl SipEngine {
              To: {to};tag={local_tag}\r\n\
              Call-ID: {call_id_h}\r\n\
                CSeq: {invite_cseq} INVITE\r\n\
-             User-Agent: Calltrix/0.1.0\r\n\
+             User-Agent: {USER_AGENT}\r\n\
              Content-Length: 0\r\n\r\n"
         );
         let _ = socket.try_send_to(trying.as_bytes(), src);
@@ -542,7 +542,7 @@ impl SipEngine {
              Call-ID: {call_id_h}\r\n\
                CSeq: {invite_cseq} INVITE\r\n\
              Contact: <sip:{local_user}@{ip}:{port}>\r\n\
-             User-Agent: Calltrix/0.1.0\r\n\
+             User-Agent: {USER_AGENT}\r\n\
              Content-Length: 0\r\n\r\n"
         );
         let _ = socket.try_send_to(ringing.as_bytes(), src);
@@ -569,7 +569,7 @@ impl SipEngine {
              To: {to};tag={local_tag}\r\n\
              Call-ID: {call_id_h}\r\n\
              CSeq: {invite_cseq} INVITE\r\n\
-             User-Agent: Calltrix/0.1.0\r\n\
+             User-Agent: {USER_AGENT}\r\n\
              Content-Length: 0\r\n\r\n"
         );
 
@@ -822,7 +822,7 @@ impl SipEngine {
                      CSeq: {request_cseq} INVITE\r\n\
                      Contact: <sip:{local_user}@{ip}:{port}>\r\n\
                      Content-Type: application/sdp\r\n\
-                     User-Agent: Calltrix/0.1.0\r\n\
+                     User-Agent: {USER_AGENT}\r\n\
                      Content-Length: {sdp_len}\r\n\r\n{sdp}",
                     local_user = call.local_user.as_str(),
                     sdp_len = sdp.len(),
@@ -843,7 +843,7 @@ impl SipEngine {
                     src,
                 ));
                 rtp.set_media_permissions(false, false);
-                if super::wire::is_tls(src) {
+                if super::wire::is_stream(src) {
                     call.tls_answer_media =
                         Some(super::types::TlsAnswerMedia::Reinvite(remote_offer));
                 } else {
@@ -922,7 +922,7 @@ mod tests {
     use super::{parse_invite_envelope_for_transport, InviteEnvelopeError, ParsedInviteEnvelope};
 
     fn parse_invite_envelope(msg: &str) -> Result<ParsedInviteEnvelope<'_>, InviteEnvelopeError> {
-        parse_invite_envelope_for_transport(msg, false)
+        parse_invite_envelope_for_transport(msg, "SIP/2.0/UDP")
     }
     use crate::sip::dialog::tests::request;
     use tokio::net::UdpSocket;
@@ -1104,10 +1104,20 @@ Content-Type: application/sdp\r\n\
     #[test]
     fn via_transport_must_match_the_receiving_flow() {
         let udp = invite("", "v=0\r\n");
-        let tls = udp.replace("SIP/2.0/UDP", "SIP/2.0/TLS");
-        assert!(parse_invite_envelope_for_transport(&tls, true).is_ok());
-        assert!(parse_invite_envelope_for_transport(&tls, false).is_err());
-        assert!(parse_invite_envelope_for_transport(&udp, true).is_err());
+        for (via, flow) in [
+            ("SIP/2.0/UDP", "192.0.2.1:5060"),
+            ("SIP/2.0/TCP", "[fd43:5443::1]:5060"),
+            ("SIP/2.0/TLS", "[fd43:5458::1]:5061"),
+        ] {
+            let expected = crate::sip::wire::via_protocol(flow.parse().unwrap());
+            for protocol in ["SIP/2.0/UDP", "SIP/2.0/TCP", "SIP/2.0/TLS"] {
+                let packet = udp.replace("SIP/2.0/UDP", protocol);
+                assert_eq!(
+                    parse_invite_envelope_for_transport(&packet, expected).is_ok(),
+                    protocol == via
+                );
+            }
+        }
     }
 
     #[test]

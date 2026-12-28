@@ -18,12 +18,13 @@ use super::parsing::{
     extract_header, extract_param, extract_single_header, extract_tag_from_to,
     extract_uri_from_header, header_section,
 };
-use super::transaction::{build_stateless_response, generate_branch};
+use super::transaction::{build_stateless_response, generate_branch, response_branch};
 use super::types::{
     DialogResponse, LocalInviteOperation, PendingBye, PendingRefer, ReferEvent, SipCall,
 };
 use super::validation::normalize_transfer_target;
 use super::SipEngine;
+use super::USER_AGENT;
 
 const REFER_T1: Duration = Duration::from_millis(500);
 const REFER_T2: Duration = Duration::from_secs(4);
@@ -88,7 +89,7 @@ impl NonInviteTimers {
 }
 
 #[derive(Debug)]
-enum UdpTransactionError {
+enum NonInviteError {
     Transport(std::io::Error),
     Timeout,
     Cancelled,
@@ -300,7 +301,7 @@ impl SipEngine {
         call.pending_refer = Some(PendingRefer {
             cseq,
             via_branch: branch,
-            peer_ip: destination.ip(),
+            destination,
             final_response_status: None,
             last_notify_cseq: None,
             require_event_id: call.refer_subscriptions_started > 0,
@@ -330,7 +331,7 @@ impl SipEngine {
         if !self.call_can_continue_transfer(call_id, attempt.cseq) {
             return Err("SIP transfer was canceled because the call ended".to_string());
         }
-        send_complete_datagram(socket, attempt.request.as_bytes(), attempt.destination)
+        send_complete_request(socket, attempt.request.as_bytes(), attempt.destination)
             .await
             .map_err(|error| format!("SIP transport failed while sending transfer: {error}"))?;
 
@@ -344,11 +345,11 @@ impl SipEngine {
                 _ = tokio::time::sleep_until(deadline) => {
                     return Err("SIP transfer request timed out; the call remains connected".to_string());
                 }
-                _ = tokio::time::sleep_until(next_retransmission), if !super::wire::is_tls(attempt.destination) => {
+                _ = tokio::time::sleep_until(next_retransmission), if !super::wire::is_stream(attempt.destination) => {
                     if !self.call_can_continue_transfer(call_id, attempt.cseq) {
                         return Err("SIP transfer was canceled because the call ended".to_string());
                     }
-                    send_complete_datagram(socket, attempt.request.as_bytes(), attempt.destination)
+                    send_complete_request(socket, attempt.request.as_bytes(), attempt.destination)
                         .await
                         .map_err(|error| {
                             format!("SIP transport failed while retransmitting transfer: {error}")
@@ -627,7 +628,7 @@ impl SipEngine {
              Call-ID: {call_id_header}\r\n\
              CSeq: {cseq} BYE\r\n\
              {auth_line}\
-             User-Agent: Calltrix/0.1.0\r\n\
+             User-Agent: {USER_AGENT}\r\n\
              Content-Length: 0\r\n\r\n",
             request_uri = routing.request_uri,
             route_headers = routing.route_headers,
@@ -646,7 +647,7 @@ impl SipEngine {
             .pending_bye = Some(PendingBye {
             cseq,
             via_branch: branch,
-            peer_ip: destination.ip(),
+            destination,
             final_response_status: None,
             response_tx,
         });
@@ -671,7 +672,7 @@ impl SipEngine {
         let Some(socket) = &self.socket else {
             return Err("SIP socket not available".to_string());
         };
-        run_bounded_udp_non_invite(
+        run_bounded_non_invite(
             socket,
             request.as_bytes(),
             destination,
@@ -681,15 +682,15 @@ impl SipEngine {
         )
         .await
         .map_err(|error| match error {
-            UdpTransactionError::Transport(error) => {
+            NonInviteError::Transport(error) => {
                 format!(
                     "SIP transport failed while ending transferred call: {error}; the call remains connected"
                 )
             }
-            UdpTransactionError::Timeout => {
+            NonInviteError::Timeout => {
                 "SIP BYE timed out; the call remains connected".to_string()
             }
-            UdpTransactionError::Cancelled | UdpTransactionError::ResponseChannelClosed => {
+            NonInviteError::Cancelled | NonInviteError::ResponseChannelClosed => {
                 "SIP BYE was canceled before confirmation".to_string()
             }
         })
@@ -759,9 +760,7 @@ impl SipEngine {
         if method != "REFER" {
             return;
         }
-        let Some(branch) =
-            extract_header(msg, "Via").and_then(|value| extract_param(value, "branch"))
-        else {
+        let Some(branch) = response_branch(msg, src) else {
             return;
         };
 
@@ -771,7 +770,7 @@ impl SipEngine {
                 && call.pending_refer.as_ref().is_some_and(|pending| {
                     pending.cseq == cseq
                         && pending.via_branch == branch
-                        && pending.peer_ip == src.ip()
+                        && super::wire::matches_peer(pending.destination, src)
                 })
         }) else {
             debug!("[SIP] Dropped unmatched REFER response");
@@ -828,9 +827,7 @@ impl SipEngine {
         if method != "BYE" {
             return;
         }
-        let Some(branch) =
-            extract_header(msg, "Via").and_then(|value| extract_param(value, "branch"))
-        else {
+        let Some(branch) = response_branch(msg, src) else {
             return;
         };
 
@@ -839,7 +836,9 @@ impl SipEngine {
             call.call_id_header == call_id_header
                 && call.pending_refer.as_ref().is_some_and(|refer| {
                     refer.pending_bye.as_ref().is_some_and(|bye| {
-                        bye.cseq == cseq && bye.via_branch == branch && bye.peer_ip == src.ip()
+                        bye.cseq == cseq
+                            && bye.via_branch == branch
+                            && super::wire::matches_peer(bye.destination, src)
                     })
                 })
         }) else {
@@ -887,7 +886,7 @@ impl SipEngine {
         if !self.is_trusted_signaling_peer(src) {
             return;
         }
-        let parsed = match parse_refer_notify_on(msg, super::wire::is_tls(src)) {
+        let parsed = match parse_refer_notify_on(msg, super::wire::via_protocol(src)) {
             Ok(parsed) => parsed,
             Err(ReferNotifyParseError::BadEvent) => {
                 self.reject_incoming_notify(msg, src);
@@ -912,7 +911,7 @@ impl SipEngine {
                     && call.local_tag == to_tag
                     && call
                         .remote_addr
-                        .is_some_and(|remote| remote.ip() == src.ip())
+                        .is_some_and(|remote| super::wire::matches_peer(remote, src))
             }) else {
                 if let Some(response) = build_stateless_response(msg, 481, "Call Does Not Exist") {
                     let _ = socket.try_send_to(response.as_bytes(), src);
@@ -1048,7 +1047,7 @@ fn build_refer_request(parts: ReferRequestParts<'_>) -> String {
          Refer-To: <{target_uri}>\r\n\
          {auth_line}\
          Allow: INVITE, ACK, CANCEL, BYE, REFER, NOTIFY, MESSAGE, OPTIONS\r\n\
-         User-Agent: Calltrix/0.1.0\r\n\
+         User-Agent: {USER_AGENT}\r\n\
          Content-Length: 0\r\n\r\n",
         request_uri = parts.request_uri,
         route_headers = parts.route_headers,
@@ -1075,23 +1074,23 @@ fn next_refer_retransmit_interval(current: Duration, provisional_received: bool)
     }
 }
 
-async fn run_bounded_udp_non_invite<F>(
+async fn run_bounded_non_invite<F>(
     socket: &super::wire::SipSocket,
     request: &[u8],
     destination: SocketAddr,
     responses: &mut mpsc::Receiver<DialogResponse>,
     timers: NonInviteTimers,
     mut is_active: F,
-) -> Result<DialogResponse, UdpTransactionError>
+) -> Result<DialogResponse, NonInviteError>
 where
     F: FnMut() -> bool,
 {
     if !is_active() {
-        return Err(UdpTransactionError::Cancelled);
+        return Err(NonInviteError::Cancelled);
     }
-    send_complete_datagram(socket, request, destination)
+    send_complete_request(socket, request, destination)
         .await
-        .map_err(UdpTransactionError::Transport)?;
+        .map_err(NonInviteError::Transport)?;
 
     let deadline = tokio::time::Instant::now() + timers.timer_f;
     let mut interval = timers.t1;
@@ -1099,21 +1098,21 @@ where
     loop {
         tokio::select! {
             _ = tokio::time::sleep_until(deadline) => {
-                return Err(UdpTransactionError::Timeout);
+                return Err(NonInviteError::Timeout);
             }
-            _ = tokio::time::sleep_until(next_retransmission), if !super::wire::is_tls(destination) => {
+            _ = tokio::time::sleep_until(next_retransmission), if !super::wire::is_stream(destination) => {
                 if !is_active() {
-                    return Err(UdpTransactionError::Cancelled);
+                    return Err(NonInviteError::Cancelled);
                 }
-                send_complete_datagram(socket, request, destination)
+                send_complete_request(socket, request, destination)
                     .await
-                    .map_err(UdpTransactionError::Transport)?;
+                    .map_err(NonInviteError::Transport)?;
                 interval = (interval * 2).min(timers.t2);
                 next_retransmission = tokio::time::Instant::now() + interval;
             }
             _ = tokio::time::sleep(timers.cancellation_poll) => {
                 if !is_active() {
-                    return Err(UdpTransactionError::Cancelled);
+                    return Err(NonInviteError::Cancelled);
                 }
             }
             response = responses.recv() => {
@@ -1123,14 +1122,14 @@ where
                         next_retransmission = tokio::time::Instant::now() + interval;
                     }
                     Some(response) => return Ok(response),
-                    None => return Err(UdpTransactionError::ResponseChannelClosed),
+                    None => return Err(NonInviteError::ResponseChannelClosed),
                 }
             }
         }
     }
 }
 
-async fn send_complete_datagram(
+async fn send_complete_request(
     socket: &super::wire::SipSocket,
     bytes: &[u8],
     destination: SocketAddr,
@@ -1139,7 +1138,7 @@ async fn send_complete_datagram(
     if sent != bytes.len() {
         return Err(std::io::Error::new(
             std::io::ErrorKind::WriteZero,
-            "partial SIP datagram send",
+            "partial SIP request send",
         ));
     }
     Ok(())
@@ -1404,13 +1403,13 @@ fn enqueue_refer_notify(
 
 #[cfg(test)]
 fn parse_refer_notify(msg: &str) -> Result<ParsedReferNotify<'_>, ReferNotifyParseError> {
-    parse_refer_notify_on(msg, false)
+    parse_refer_notify_on(msg, "SIP/2.0/UDP")
 }
 
-fn parse_refer_notify_on(
-    msg: &str,
-    tls: bool,
-) -> Result<ParsedReferNotify<'_>, ReferNotifyParseError> {
+fn parse_refer_notify_on<'a>(
+    msg: &'a str,
+    expected_via: &str,
+) -> Result<ParsedReferNotify<'a>, ReferNotifyParseError> {
     let (headers, body) = msg
         .split_once("\r\n\r\n")
         .ok_or(ReferNotifyParseError::Malformed)?;
@@ -1442,7 +1441,7 @@ fn parse_refer_notify_on(
     }
     let top_via = extract_single_header(msg, "Via").ok_or(ReferNotifyParseError::Malformed)?;
     if top_via.split_whitespace().next().map_or(true, |transport| {
-        !transport.eq_ignore_ascii_case(if tls { "SIP/2.0/TLS" } else { "SIP/2.0/UDP" })
+        !transport.eq_ignore_ascii_case(expected_via)
     }) || extract_param(top_via, "branch").map_or(true, |branch| {
         !branch.starts_with("z9hG4bK") || branch.len() > 128
     }) {
@@ -1543,7 +1542,7 @@ pub(super) fn build_incoming_redirect_response(parts: IncomingRedirectResponsePa
          Call-ID: {call_id_h}\r\n\
          CSeq: {invite_cseq} INVITE\r\n\
          Contact: <{forward_uri}>\r\n\
-         User-Agent: Calltrix/0.1.0\r\n\
+         User-Agent: {USER_AGENT}\r\n\
          Content-Length: 0\r\n\r\n",
         incoming_via = parts.incoming_via,
         from_hdr = parts.from_hdr,
@@ -1754,6 +1753,15 @@ mod tests {
     }
 
     #[test]
+    fn refer_notify_requires_the_dialog_transport() {
+        let packet = refer_notify("refer", "terminated", "message/sipfrag", "SIP/2.0 200 OK")
+            .replace("SIP/2.0/UDP", "SIP/2.0/TCP");
+        assert!(parse_refer_notify_on(&packet, "SIP/2.0/TCP").is_ok());
+        assert!(parse_refer_notify_on(&packet, "SIP/2.0/TLS").is_err());
+        assert!(parse_refer_notify_on(&packet, "SIP/2.0/UDP").is_err());
+    }
+
+    #[test]
     fn final_refer_notify_parses_only_sipfrag_status() {
         let message = refer_notify(
             "refer;id=42",
@@ -1877,7 +1885,7 @@ mod tests {
                 .unwrap();
         });
 
-        let response = run_bounded_udp_non_invite(
+        let response = run_bounded_non_invite(
             &client,
             b"BYE sip:1002@127.0.0.1 SIP/2.0\r\nContent-Length: 0\r\n\r\n",
             peer_addr,
@@ -1910,7 +1918,7 @@ mod tests {
         let mut pending = PendingRefer {
             cseq: 42,
             via_branch: "z9hG4bK-refer".to_string(),
-            peer_ip: "192.0.2.10".parse().unwrap(),
+            destination: "192.0.2.10:5060".parse().unwrap(),
             final_response_status: Some(202),
             last_notify_cseq: Some(43),
             require_event_id: false,

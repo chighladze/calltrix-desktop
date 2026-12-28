@@ -13,9 +13,9 @@ or end the conversation. If setup fails and the call rings again, the operator
 can retry Answer or choose Decline. Hang up still ends an established call.
 
 For an incoming call over UDP, Calltrix enables audio once the local socket
-accepts the complete `200 OK` datagram. Over TLS, Calltrix waits for the
+accepts the complete `200 OK` datagram. Over TCP or TLS, Calltrix waits for the
 matching ACK on the same connection before enabling audio. This also applies
-when the peer sends a re-INVITE over TLS. SDP determines which audio
+when the peer sends a re-INVITE over that stream. SDP determines which audio
 directions can start.
 
 When you answer manually, the microphone and speaker mute settings apply
@@ -30,7 +30,7 @@ An outgoing UDP INVITE retries after 500 ms with a doubling interval
 (Timer B). A matching provisional response stops both timers. A challenge
 starts a new transaction. The original 64-second setup deadline still
 applies across provisional responses and authentication retries. Device
-preparation happens before this signaling deadline starts. TLS keeps
+preparation happens before this signaling deadline starts. TCP and TLS keep
 the deadlines and omits UDP transaction retries.
 
 Outgoing calls start with both RTP directions closed. Compatible SDP in a
@@ -66,17 +66,25 @@ releases media immediately. Only a peer response can confirm remote
 termination. Existing dialogs can receive valid termination after Offline,
 without admitting new calls.
 
-Losing a TLS connection ends its calls and clears the local registration.
+Losing a TCP or TLS connection ends its calls. Only loss of the registration
+connection clears the local registration. A mixed account keeps its UDP
+registration when the additional TCP connection closes.
 The registrar may still have the old binding. You can reconnect the same
-account over TLS with the same server, port and SIP identity. To switch
+account with the same transport, server, port and SIP identity. To switch
 accounts or transports, wait for any unconfirmed binding to expire.
 
-Registration exposes unregistering, confirmed unregistered and unregisterFailed.
-The dialer and Settings share one native account switch. For live connections,
-the registrar must confirm removal of the previous binding before the next
-account can register. If a `200 OK` still lists the client's old contact with a
-positive or unclear lifetime, the next account stays offline. The user can
-retry going offline on the previous account after a failed confirmation. The
+The dialer and Settings share one native account switch. A selection made
+during a status change waits for that command to finish. Removal requests
+set both `Expires: 0` and `Contact` parameter `expires=0`, including on
+authenticated retries. This lets a registrar that echoes only the contact
+confirm removal.
+
+If a removal response still lists the contact, Calltrix waits briefly and
+queries the same registrar once. This [binding query](https://www.rfc-editor.org/rfc/rfc3261.html#section-10.2.3)
+omits both `Contact` and `Expires`. It cannot remove other devices. The
+original account stays selected if the server cannot confirm removal.
+A positive or ambiguous lifetime on the same contact keeps the next account
+offline. Select **Retry** to repeat the request to go offline. The
 dialer status tooltip and the account card in Settings show the reported reason
 when available, such as a timeout, a SIP refusal code, or a contact still listed
 by the registrar. An active dialog can still receive its BYE.
@@ -105,21 +113,48 @@ device names. No audio samples or remote delivery are added.
 
 Incoming windows wait for native creation and React readiness, use bounded
 cleanup/retry, and retain URLs containing only the call ID. A ringing call opens
-beside the visible Calltrix window when a monitor has room. Saved and random
-positions must also leave that window clear. After a reload, the main window
+beside the visible Calltrix window when a monitor has room. If necessary
+it can overlap the main window, including when maximized. It stays inside
+the work area and avoids other call windows. Only the first reveal requests
+focus, and only if **Bring to Front on Incoming Call** is enabled.
+
+On Windows, the ringing card stays above ordinary windows. Recovery checks
+restore it if Windows hides or minimizes it or removes its topmost status.
+These checks do not request keyboard focus. Opening the transfer keypad
+keeps the same window alive. The card closes when the call is answered,
+declined or redirected, or when the caller hangs up.
+
+The main window matches each WebView label to its parent window label.
+If the display layout is changing when the card first opens, Calltrix
+tries the same window again after 250 ms without reactivating the main
+window. A visible card stays open during short bursts of resize events.
+The layout must remain unusable across checks at least 1.5 seconds apart
+before Calltrix moves the controls into the main window.
+
+To replace a missing card, Calltrix must miss it on two snapshots and
+confirm that the native window for that call is unavailable. A temporary
+error reading the monitor or the list of WebViews cannot close a live card.
+After a reload, the main window
 reuses a surviving incoming card and rechecks its position. Moving, resizing
 or restoring the main window also triggers a position check. While Answer is
 pending, Calltrix defers moving the card into the main window. If the card
 reports a pending action and disappears, Calltrix restores the controls in
-the main window after two checks find the card missing and a fresh snapshot
-requested after the first check shows the call is ringing. Recovery never
+the main window after a native check confirms the card is gone and a fresh
+snapshot requested after the first miss shows the call is ringing. Recovery never
 replays the action or clears a command still pending in the main window.
 
-If there is no room or the card fails to open after a retry, Answer, Decline
-and Transfer appear in the current tab or its open dialog for the rest of
+If no work area can fit the call or the window fails to open after a retry,
+a recovery card offers Answer, Decline and Transfer above the current tab
+or in its open dialog for the rest of
 that ringing call. This includes Call Number, History Settings and Call Details
 in Call History. When **Bring to Front on Incoming Call** is enabled, Calltrix
 also requests restoration of the minimized main window if the card fails to open.
+
+Closing the main window ends the session even if an incoming window is
+open or still loading. Closing an incoming window leaves the main app
+running. **Startup recovery** can appear if Calltrix could not verify
+the last shutdown or write its startup record. Check the current calls
+and audio devices. Dismissing the notice leaves calls and settings intact.
 
 Main-window recovery rejects minimized or offscreen saved positions. A renderer
 error boundary offers a reload action that does not request a SIP or media reset.

@@ -124,6 +124,16 @@ describe("message sender and conversation binding", () => {
     expect(text(page.root)).not.toContain("synthetic internal failure");
   });
 
+  it("explains mixed TCP failure and preserves the draft and UDP registration", async () => {
+    messageApi.send.mockRejectedValueOnce("Mixed SIP TCP connection failed");
+    await click("Jane");
+    typeInto("textarea", "draft");
+    await click("Send");
+    expect(text(page.root)).toContain("This request needs TCP");
+    expect(page.root.findByType("textarea").props.value).toBe("draft");
+    expect(useAccountStore.getState().registrationStatuses[sender.id]).toBe("registered");
+  });
+
   it.each(["10-02", "1002\n", "1002@example.invalid", "1".repeat(65), "+*123#"])(
     "keeps a noncanonical legacy thread read-only for %j", async remoteNumber => {
       act(() => page.unmount());
@@ -141,7 +151,8 @@ describe("message sender and conversation binding", () => {
     },
   );
 
-  it.each([{ server: "other.invalid" }, { port: 5068 }, { domain: "other.invalid" }, { username: "other" }])(
+  it.each([{ server: "other.invalid" }, { port: 5068 }, { domain: "other.invalid" }, { username: "other" },
+    { transport: "tcp" as const }, { transport: "udpTcp" as const }, { transport: "tls" as const }])(
     "does not send an existing draft after an account identity edit %j", async edit => {
       await click("New message");
       typeInto("input", "1002");

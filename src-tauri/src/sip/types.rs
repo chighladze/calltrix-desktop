@@ -10,7 +10,7 @@ use crate::rtp::codec::CodecType;
 use crate::rtp::session::RtpSession;
 use crate::rtp::video_session::VideoRtpSession;
 
-/// TLS queue acceptance cannot prove the peer received our SDP. Keep the
+/// TCP or TLS queue acceptance cannot prove the peer received our SDP. Keep the
 /// corresponding RTP transition closed until the matching dialog ACK.
 pub(super) enum TlsAnswerMedia {
     Initial(super::sdp::LocalMediaPermissions),
@@ -193,11 +193,7 @@ impl LocalInviteOperation {
     pub(super) fn matches_response(&self, cseq: u32, via_branch: &str, source: SocketAddr) -> bool {
         self.attempt.identity.cseq == cseq
             && self.attempt.identity.via_branch == via_branch
-            && if super::wire::is_tls(self.attempt.identity.destination) {
-                self.attempt.identity.destination == source
-            } else {
-                self.attempt.identity.destination.ip() == source.ip()
-            }
+            && super::wire::matches_peer(self.attempt.identity.destination, source)
     }
 
     pub(super) fn replace_attempt(
@@ -242,7 +238,7 @@ pub(super) fn restore_local_invite_if_matches(
 pub(super) struct PendingRefer {
     pub(super) cseq: u32,
     pub(super) via_branch: String,
-    pub(super) peer_ip: IpAddr,
+    pub(super) destination: SocketAddr,
     pub(super) final_response_status: Option<u16>,
     pub(super) last_notify_cseq: Option<u32>,
     pub(super) require_event_id: bool,
@@ -254,7 +250,7 @@ pub(super) struct PendingRefer {
 pub(super) struct PendingBye {
     pub(super) cseq: u32,
     pub(super) via_branch: String,
-    pub(super) peer_ip: IpAddr,
+    pub(super) destination: SocketAddr,
     pub(super) final_response_status: Option<u16>,
     pub(super) response_tx: mpsc::Sender<DialogResponse>,
 }

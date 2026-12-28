@@ -1,6 +1,9 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
-use super::parsing::{collect_via_headers, extract_single_header, extract_tag_from_to};
+use super::parsing::{
+    collect_via_headers, extract_param, extract_single_header, extract_tag_from_to,
+};
+use super::USER_AGENT;
 
 pub(super) fn generate_tag() -> String {
     format!("{:08x}", rand::random::<u32>())
@@ -8,6 +11,20 @@ pub(super) fn generate_tag() -> String {
 
 pub(super) fn generate_branch() -> String {
     format!("z9hG4bK{:08x}", rand::random::<u32>())
+}
+
+/// A response to a locally originated transaction must echo our Via,
+/// including the protocol used for that request.
+pub(super) fn response_branch(msg: &str, src: std::net::SocketAddr) -> Option<String> {
+    let via = extract_single_header(msg, "Via")?;
+    if !via
+        .split_whitespace()
+        .next()?
+        .eq_ignore_ascii_case(super::wire::via_protocol(src))
+    {
+        return None;
+    }
+    extract_param(via, "branch")
 }
 
 fn stateless_transaction_tag(call_id: &str, cseq: &str) -> String {
@@ -39,7 +56,7 @@ pub(super) fn build_stateless_response(msg: &str, status: u16, reason: &str) -> 
          To: {tagged_to}\r\n\
          Call-ID: {call_id}\r\n\
          CSeq: {cseq}\r\n\
-         User-Agent: Calltrix/0.1.0\r\n\
+         User-Agent: {USER_AGENT}\r\n\
          Content-Length: 0\r\n\r\n"
     ))
 }
@@ -59,7 +76,7 @@ pub(super) fn build_invite_not_acceptable_response(
          To: {to_header};tag={local_tag}\r\n\
          Call-ID: {call_id}\r\n\
          CSeq: {invite_cseq} INVITE\r\n\
-         User-Agent: Calltrix/0.1.0\r\n\
+         User-Agent: {USER_AGENT}\r\n\
          Content-Length: 0\r\n\r\n"
     )
 }
@@ -80,7 +97,7 @@ pub(super) fn build_in_dialog_invite_error_response(
          To: {to_header}\r\n\
          Call-ID: {call_id}\r\n\
          CSeq: {invite_cseq} INVITE\r\n\
-         User-Agent: Calltrix/0.1.0\r\n\
+         User-Agent: {USER_AGENT}\r\n\
          Content-Length: 0\r\n\r\n"
     )
 }
@@ -190,10 +207,7 @@ impl NonInviteTransaction {
     pub(super) fn send(&self, socket: &super::wire::SipSocket) {
         match socket.try_send_to(self.packet.as_bytes(), self.destination) {
             Ok(sent) if sent == self.packet.len() => {}
-            _ => tracing::warn!(
-                method = self.method,
-                "[SIP] Termination send unconfirmed; retry remains pending"
-            ),
+            _ => tracing::warn!(method = self.method, "[SIP] Termination send unconfirmed"),
         }
     }
 
@@ -211,7 +225,7 @@ impl NonInviteTransaction {
     }
 
     fn due(&mut self, now: std::time::Instant) -> bool {
-        if super::wire::is_tls(self.destination)
+        if super::wire::is_stream(self.destination)
             || self.waiting_for_provisional
             || now < self.next_send
             || now >= self.deadline
@@ -252,16 +266,15 @@ impl super::SipEngine {
         status: u16,
         src: std::net::SocketAddr,
     ) {
-        use super::parsing::{extract_header, extract_param};
         if !(100..700).contains(&status) {
             return;
         }
-        let (Some(id), Some(cseq), Some(from), Some(to), Some(via)) = (
+        let (Some(id), Some(cseq), Some(from), Some(to), Some(branch)) = (
             extract_single_header(msg, "Call-ID"),
             extract_single_header(msg, "CSeq"),
             extract_single_header(msg, "From"),
             extract_single_header(msg, "To"),
-            extract_header(msg, "Via"),
+            response_branch(msg, src),
         ) else {
             return;
         };
@@ -275,7 +288,7 @@ impl super::SipEngine {
         if tx.waiting_for_provisional
             || src != tx.destination
             || cseq != format!("{} {}", tx.cseq, tx.method)
-            || extract_param(via, "branch").as_deref() != Some(tx.branch.as_str())
+            || branch != tx.branch
             || extract_tag_from_to(from) != call.local_tag
             || (tx.method == "BYE" && extract_tag_from_to(to) != call.remote_tag)
         {
@@ -443,6 +456,7 @@ pub(super) mod termination_tests {
             response.replace(" BYE", " CANCEL"),
             response.replace("CSeq: 11", "CSeq: 12"),
             response.replace("branch=z9hG4bK", "branch=z9hG4bK-other"),
+            response.replace("SIP/2.0/UDP", "SIP/2.0/TCP"),
         ] {
             engine.handle_termination_response(&invalid, 200, peer.local_addr().unwrap());
             assert!(engine.calls.read()[&1].termination.is_some());
@@ -669,6 +683,27 @@ pub(super) mod termination_tests {
                     .await
                     .is_err()
             );
+        }
+    }
+
+    #[test]
+    fn stream_termination_has_timer_f_without_timer_e() {
+        let now = Instant::now();
+        for token in ["[fd43:5458::1]:5061", "[fd43:5443::1]:5060"] {
+            for method in ["CANCEL", "BYE"] {
+                let mut tx = NonInviteTransaction::new(
+                    method.into(),
+                    token.parse().unwrap(),
+                    method,
+                    1,
+                    "branch".into(),
+                    now,
+                    false,
+                );
+                assert!(!tx.due(now + NON_INVITE_T1));
+                assert!(!tx.due(now + Duration::from_secs(31)));
+                assert_eq!(tx.deadline, now + NON_INVITE_TIMEOUT);
+            }
         }
     }
 

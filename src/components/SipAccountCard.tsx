@@ -204,7 +204,7 @@ export function SipAccountCard({
               Transport
             </dt>
             <dd className="mt-0.5 text-xs font-medium text-surface-200">
-              {preset?.label ?? account.transport.toUpperCase()}
+              {preset?.label ?? (account.transport === "udpTcp" ? "UDP + TCP" : account.transport.toUpperCase())}
             </dd>
           </div>
           <div className="min-w-0 rounded-xl border border-white/[0.06] bg-white/[0.025] px-3 py-2">

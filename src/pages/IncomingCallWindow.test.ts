@@ -243,6 +243,20 @@ describe("incoming call controls in the main window", () => {
 });
 
 describe("IncomingCallWindow unconfirmed recovery", () => {
+  it("bounds long caller details in the popup and keeps transfer and answer accessible", async () => {
+    const remoteName = "Sample caller ".repeat(18);
+    const remoteNumber = "1".repeat(64);
+    vi.mocked(callApi.getIncomingCallDetails).mockResolvedValue({ ...incomingCall(), remoteName, remoteNumber });
+    await mountPopup();
+    expect(renderer!.root.findByProps({ title: remoteName.trim() }).props.className).toContain("line-clamp-2");
+    expect(renderer!.root.findByProps({ title: remoteNumber }).props.className).toContain("truncate");
+    await act(async () => { button("Transfer call").props.onClick(); });
+    expect(renderer!.root.findByProps({ title: remoteName.trim() }).props.className).toContain("truncate");
+    await act(async () => { button("Cancel transfer").props.onClick(); });
+    expect(button("Answer").props.disabled).toBe(false);
+    expect(button("Decline").props.disabled).toBe(false);
+  });
+
   const overlappingAnswer = "Call 77 answer is already in progress";
 
   it.each(["connected", "disconnected", "absent"] as const)("keeps a competing answer pending until the scoped SIP state is %s", async outcome => {

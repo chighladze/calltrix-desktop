@@ -4,6 +4,31 @@ All notable changes to this project will be documented in this file.
 
 The format is based on Keep a Changelog and this project follows Semantic Versioning.
 
+## [0.1.1] — Windows x64 public alpha
+
+See the [v0.1.1 release notes](docs/releases/v0.1.1.md) for package
+verification and rollback precautions.
+
+- New accounts start with UDP and plain RTP on port 5060. Existing accounts
+  keep their settings. TCP and size-based UDP + TCP join the two TLS options.
+  Only TLS + SRTP protects both signaling and audio to the provider.
+- Incoming calls use a new ringtone and a separate window that stays above
+  other apps while ringing. The dialer no longer duplicates incoming actions. A recovery
+  card keeps the controls accessible if the separate window cannot open.
+- The title bar shows a compact security indicator with details on hover
+  and keyboard focus.
+- The dialer places the number field directly below the account selector.
+  Hover over **Call** to see why a call is unavailable.
+- The title bar shows **Retry** when the SIP server has not confirmed
+  disconnection. Removal requests include a zero lifetime for the contact.
+  Changing accounts during a status change no longer sends duplicate removals.
+- Changing transport or media security while composing a message blocks
+  sending the old draft. Verify the number and start a new message.
+- Keep profiles separate. Saving account changes in v0.1.0 can remove the
+  UDP + TCP setting. Select it again in v0.1.1 and re-enter the password
+  when prompted. If the account has stored messages, create a separate
+  account to switch transports.
+
 ## [0.1.0] — Windows x64 public alpha
 
 The [v0.1.0 release notes](docs/releases/v0.1.0.md) cover the unsigned

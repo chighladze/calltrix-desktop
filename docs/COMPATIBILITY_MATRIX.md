@@ -2,16 +2,20 @@
 
 ## Windows alpha scope
 
+The table describes the [v0.1.1 candidate](releases/v0.1.1.md). The
+[v0.1.0 packages](releases/v0.1.0.md) default to TLS + SRTP and lack
+TCP and mixed mode.
+
 | Area | Candidate behavior |
 | --- | --- |
 | Operating system | Windows x64 only. Exact Windows versions require packaged testing. |
-| SIP transport | IPv4 to the configured registrar over TLS 1.2 or 1.3 (experimental), or UDP |
+| SIP transport | IPv4 over UDP (new account default), TCP, UDP + TCP, or TLS 1.2 or 1.3 (experimental) |
 | SIP authentication | Digest MD5 with `qop=auth` or no `qop` |
-| Incoming signaling peer | Registered TLS connection, or the resolved registrar IP for UDP with a potentially different source port |
+| Incoming signaling peer | The account's open TCP or TLS flow, or the resolved registrar IP for UDP with a potentially different source port |
 | Audio codecs | G.711 PCMA and PCMU |
 | Outgoing early media | Plain RTP can receive audio after compatible SDP in `183`. SRTP waits for the final answer. All modes require compatible final SDP. |
 | RTP source | Negotiated IP only. Port changes on that IP require RTP probation. |
-| Media security | Required SDES-SRTP with SIP over TLS (experimental), or explicit plain RTP |
+| Media security | Plain RTP by default. TLS + SRTP requires SDES-SRTP (experimental). |
 | DTMF | SIP INFO, including when `Auto` is selected |
 | Call answer | Manual |
 | Blind transfer | In-dialog REFER for connected/on-hold calls; completion requires a final successful `refer` NOTIFY and a confirmed BYE response |
@@ -19,7 +23,23 @@
 
 ## Connection setup
 
-Start with the [three account settings](../README.md#connect-a-test-account).
+Start with the [account settings](../README.md#connect-a-test-account).
+Use UDP or TCP with plain RTP only on a trusted test network. TCP alone
+provides no encryption. TCP and TLS require a PBX that reuses the outgoing
+connection for inbound calls. Calltrix does not open a TCP listening port.
+
+**UDP + TCP** requires both protocols at the same IPv4 address and port.
+An initial REGISTER, INVITE or MESSAGE up to 1,300 bytes uses UDP. Larger
+requests use TCP. A TCP registration stays on TCP. Authentication retries,
+registration refreshes and dialog traffic stay on their original flow.
+If the additional connection fails, the large request fails and the UDP
+registration stays online. Calltrix never retries TLS over a plain transport.
+
+Use a separate profile from v0.1.0. Saving account changes in the older
+build can discard the mixed-mode setting. Follow the
+[rollback instructions](releases/v0.1.1.md#upgrading-and-rolling-back).
+If the account has stored messages, create a separate account to switch transports.
+
 For TLS, enter the registrar's DNS name in the server field and use its TLS
 port. Calltrix connects directly to an IPv4 address for that name. There
 is no TLS service discovery through SRV records. The server must accept
@@ -31,7 +51,7 @@ incoming and outgoing calls on the same connection that Calltrix opens.
 | TLS connection error | Verify the server, IPv4 reachability and TLS port with the administrator. A UDP port may have a different number. After a connection closes, reconnect explicitly. |
 | Online, but a secure call fails | Confirm that the PBX supports G.711 and the SDES profile below in both directions. Successful registration checks signaling only. |
 | Cannot save a change | Re-enter a stored password when changing connection security. Changing the server, port, SIP transport or SIP identity of an account with messages requires a separate account. |
-| Cannot switch accounts after a TLS disconnect | Reconnect the same account or wait for the previous registration to expire. A dropped connection does not confirm that the PBX removed the old contact. |
+| Cannot switch accounts after a TCP or TLS disconnect | Reconnect the same account or wait for the previous registration to expire. A dropped connection does not confirm that the PBX removed the old contact. |
 
 The **TLS + SRTP** profile requires one audio stream with `RTP/SAVP`
 and SDES `AES_CM_128_HMAC_SHA1_80`. The PBX must support an inline key
@@ -39,16 +59,15 @@ without a lifetime, master key identifier or extra session parameters.
 Hold and resume must retain the negotiated crypto tag and keys.
 Calltrix will fail a call that requires SRTP if it cannot negotiate it.
 Choosing **TLS only** explicitly selects plain `RTP/AVP` audio.
-When you answer over TLS, Calltrix waits for the PBX to acknowledge
+When you answer over TCP or TLS, Calltrix waits for the PBX to acknowledge
 the answer before enabling audio. A missing ACK can cause silence followed
 by a timeout. Check that the PBX sends the ACK over the registered connection.
 
 ## Explicitly Unsupported In The Alpha
 
 - macOS and Linux release artifacts
-- cleartext TCP SIP, `sips:` addresses, client TLS certificates and
-  separate inbound TLS connections
-- optional SRTP, SRTP over UDP signaling, DTLS-SRTP, mid-call rekeying,
+- `sips:` addresses, client TLS certificates and separate inbound TCP or TLS connections
+- optional SRTP, SRTP over plain UDP or TCP signaling, DTLS-SRTP, mid-call rekeying,
   ICE and STUN
 - outbound SIP proxy routing
 - providers that originate inbound requests from an unconfigured SBC address
@@ -69,7 +88,7 @@ by a timeout. Check that the PBX sends the ACK over the registered connection.
 Unsupported account values may remain in legacy persisted data, but the Rust
 runtime rejects them without silently downgrading to UDP/plain RTP.
 
-The UDP registrar-IP check provides no cryptographic authentication. UDP SIP,
+The UDP registrar-IP check and plain TCP provide no cryptographic authentication. Plain SIP,
 authentication challenges, signaling metadata, MESSAGE bodies, SIP INFO digits,
 and plain RTP can be observed or spoofed on an untrusted network. Do not use the
 alpha for sensitive communications or PIN entry. Use a trusted test network.
@@ -100,7 +119,7 @@ cannot establish packaged runtime or provider compatibility.
 ## Manual Evidence Required Per Release
 
 Test both packages independently in clean Windows test environments. Start
-with [package verification](releases/v0.1.0.md#choose-and-verify-one-package).
+with [package verification](releases/v0.1.1.md#choose-and-verify-one-package).
 Record the package SHA-256, source revision, Windows build, CPU architecture,
 WebView2 version and date. For each scenario, record the expected and observed
 behavior and a result of **Passed**, **Failed** or **Not tested**. Record a
@@ -154,9 +173,33 @@ candidate. Use synthetic accounts and a controlled PBX. Record the profile,
 PBX version, TLS version and negotiated media suite. Keep keys, SDP, SIP
 traffic, identifying details and recordings out of the report.
 
-- Create an account, verify the suggested port for each mode and retain
-  a custom port when changing modes. Reopen an existing UDP account.
+- Create an account and check that UDP + RTP on port 5060 is selected.
+  Verify the suggested port for each mode and retain a custom port when
+  changing modes. Reopen existing UDP and TLS accounts without changes.
   Confirm a security change requires re-entry of a stored password.
+- On a disposable profile, check the [v0.1.0 rollback precautions](releases/v0.1.1.md#upgrading-and-rolling-back)
+  with and without stored messages. Confirm a mixed account cannot silently
+  reuse its password after an older build removes the mixed-mode setting.
+- Test incoming calls on the dialer and other tabs with the main window
+  minimized, maximized and restored, including mixed-DPI displays.
+  Check for one separate window with no duplicated actions, a long caller
+  name, keyboard focus preferences, a second call and the recovery card
+  after a window failure.
+- With a disposable profile, repeat three incoming calls at compact size.
+  Let each ring for 20 seconds, resize the main window and open and cancel
+  Transfer. Verify that the same card stays above ordinary windows until
+  an action completes or the caller hangs up. Repeat with a recovery
+  notice expanded. During a final test call, close the main window and
+  check that the process and all call windows exit. Reopen that profile
+  and check for an unexpected incomplete-session warning.
+- With UDP + TCP, check a small request and a MESSAGE over 1,300 bytes
+  on a dual-transport registrar. Interrupt the auxiliary stream and verify
+  that UDP stays registered. Check that a TCP-only account cannot fall
+  back to UDP on refusal.
+- Go online and then offline twice. Test a registrar that still lists the
+  contact on the first removal response. Confirm that the status settles
+  on **Offline** if the next query shows removal, or offers **Retry** if the
+  contact remains active. Verify that a second device stays registered.
 - Register using a trusted certificate, refresh, send a test MESSAGE and
   unregister. Try an untrusted certificate and a wrong server name.
   Confirm registration fails before SIP authentication and no UDP retry

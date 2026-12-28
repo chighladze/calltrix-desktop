@@ -64,6 +64,10 @@ const DEBUG_SIP_EVENTS = false;
 const INCOMING_POPUP_WIDTH = 320;
 const INCOMING_POPUP_HEIGHT = 430;
 const ACTIVE_RECOVERY_POLL_MS = 500;
+// Resize and DPI events can arrive in bursts, much faster than a SIP poll.
+const POPUP_LAYOUT_GRACE_MS = 1500;
+// place_call_popup returns this exact error when its label no longer resolves.
+const MISSING_NATIVE_POPUP = "Call window is unavailable";
 const IDLE_RECOVERY_POLL_MS = 5000;
 const debugLog = (...args: unknown[]) => {
   if (DEBUG_SIP_EVENTS) {
@@ -237,7 +241,8 @@ function handleCallStateChange(
   const { mediaSecurity, mediaError, ...video } = media;
   const secureAudioFailed = state === "disconnected" && mediaError === "secureAudioNegotiationFailed";
   const confirmed = (state === "connected" || state === "onHold") &&
-    (mediaSecurity === "tlsSrtp" || mediaSecurity === "tlsRtp" || mediaSecurity === "udpRtp")
+    (mediaSecurity === "tlsSrtp" || mediaSecurity === "tlsRtp" ||
+      mediaSecurity === "tcpRtp" || mediaSecurity === "udpRtp")
     ? mediaSecurity : undefined;
   // Capture evidence before presentation dedupe. Only a returned callId binds
   // these observations to a local outgoing attempt.
@@ -413,6 +418,8 @@ export function useSipEvents() {
     const popupRetryPending = new Set<number>();
     const popupAttempts = new Map<number, number>();
     const popupMissing = new Map<number, number>();
+    const missingSince = new WeakMap<IncomingPopupWindow, number>();
+    const unplaceableSince = new WeakMap<IncomingPopupWindow, number>();
     const popupRetryTimers = new Set<ReturnType<typeof setTimeout>>();
     let layoutTimer: ReturnType<typeof setTimeout> | null = null;
     let checkingLayout = false;
@@ -481,7 +488,7 @@ export function useSipEvents() {
             url: `/#/incoming-call?callId=${callId}`, title: "Incoming Call",
             width: INCOMING_POPUP_WIDTH, height: INCOMING_POPUP_HEIGHT,
             alwaysOnTop: true, decorations: false, transparent: true,
-            resizable: false, skipTaskbar: true,
+            resizable: false, minimizable: false, skipTaskbar: true, preventOverflow: true,
           },
           positionKeys: INCOMING_CALL_POPUP_POSITION_KEYS,
           randomize: settings?.randomPopupPosition === true,
@@ -505,18 +512,20 @@ export function useSipEvents() {
     };
     const reconcilePopupWindows = async (calls: ActiveCall[], sequence: number) => {
       let popups: Map<number, IncomingPopupWindow>;
+      let discoveryFailed = false;
       try {
-        popups = await getOpenIncomingCallPopups();
+        popups = await getOpenIncomingCallPopups().catch(error => {
+          // A transient WebView lookup failure must not decide how a
+          // snapshot-only call is presented for its entire lifetime.
+          if (cancelled || sequence !== lastAppliedSnapshotSequence) throw error;
+          return getOpenIncomingCallPopups();
+        });
       } catch {
         if (cancelled || sequence !== lastAppliedSnapshotSequence) return;
-        // A missed push must not leave a snapshot-only call without controls.
-        // Keep tracked popups and handshakes intact if discovery is unavailable.
-        for (const { callId } of calls) {
-          if (canPresent(callId) && !incomingPopups.has(callId) && !openingPopup(callId)) {
-            presentInline(callId, true);
-          }
-        }
-        return;
+        // Even if enumeration is unavailable the native label can still
+        // resolve. Only a call without a known owner needs inline recovery.
+        popups = new Map();
+        discoveryFailed = true;
       }
       if (cancelled || sequence !== lastAppliedSnapshotSequence) return;
       const current = useCallStore.getState().activeCalls;
@@ -526,10 +535,16 @@ export function useSipEvents() {
           popupActions.get(id)?.forEach(owner => { owner.missingAt = undefined; });
           if (inlineIds.has(id)) {
             if (canPresent(id) && !popupActions.has(id)) closePopupWindow(id, popup);
-          } else if (!incomingPopups.has(id) && !openingPopup(id)) {
-            // The renderer may have reloaded while this popup stayed open.
-            incomingPopups.set(id, popup);
-            persistPopupPositionOnMove(popup, INCOMING_CALL_POPUP_POSITION_KEYS, "incoming call window");
+          } else if (!openingPopup(id)) {
+            const tracked = incomingPopups.get(id);
+            if (tracked) missingSince.delete(tracked);
+            else {
+              // The renderer may have reloaded while this popup stayed open.
+              incomingPopups.set(id, popup);
+              persistPopupPositionOnMove(popup, INCOMING_CALL_POPUP_POSITION_KEYS, "incoming call window");
+            }
+            // The OS can hide, minimize or demote an existing window without
+            // destroying it. Reuse recovery polls and never request focus here.
             scheduleLayoutCheck();
           }
           continue;
@@ -539,6 +554,7 @@ export function useSipEvents() {
         if (current.some(call => call.callId === id) || wasPopupClosed(id) || missing >= 2) closeIncomingPopup(id);
       }
       for (const { callId, state } of calls) {
+        if (cancelled || sequence !== lastAppliedSnapshotSequence) return;
         if (popups.has(callId) || !canPresent(callId, true) || openingPopup(callId)) continue;
         const pending = popupActions.get(callId);
         if (pending) {
@@ -546,9 +562,27 @@ export function useSipEvents() {
           // fresh Ringing snapshot started after the first native window lookup.
           // Never settle a live command or replay any action from this check.
           for (const [action, owner] of pending) {
+            if (cancelled || sequence !== lastAppliedSnapshotSequence) return;
             if (owner.local || (action === "answer" && hasLocalAnswerInFlight(callId))) continue;
             owner.missingAt ??= nextSnapshotSequence;
             if (sequence <= owner.missingAt || state !== "ringing" || !canPresent(callId)) continue;
+            const tracked = incomingPopups.get(callId);
+            try {
+              // Even a no-space reply proves the action owner still exists.
+              // After a renderer reload we may have only its call ID.
+              if (tracked) await recheckIncomingPopupPosition(tracked);
+              else await windowApi.placeCallPopup({
+                kind: "incomingCall", label: `incoming-call-${callId}`, savedPosition: null,
+                randomize: false, focus: false, bringMainToFront: false,
+              });
+              owner.missingAt = undefined;
+              continue;
+            } catch (error) {
+              if (error !== MISSING_NATIVE_POPUP) continue;
+            }
+            if (cancelled || sequence !== lastAppliedSnapshotSequence) return;
+            if (!canPresent(callId) || popupActions.get(callId)?.get(action) !== owner ||
+                incomingPopups.get(callId) !== tracked || (action === "answer" && hasLocalAnswerInFlight(callId))) continue;
             pending.delete(action);
             if (!pending.size) popupActions.delete(callId);
             publishIncomingCallActionUpdate({
@@ -557,8 +591,17 @@ export function useSipEvents() {
             presentInline(callId, true);
           }
         } else if (state === "ringing" && canPresent(callId) && !inlineIds.has(callId)) {
-          releaseIncomingPopup(callId);
-          void openIncomingPopup(callId);
+          const tracked = incomingPopups.get(callId);
+          if (tracked) {
+            // WebView enumeration can miss a live window. Verify its exact
+            // native label before ever spending a creation attempt.
+            if (!missingSince.has(tracked)) missingSince.set(tracked, sequence);
+            scheduleLayoutCheck();
+          } else if (discoveryFailed) {
+            presentInline(callId, true);
+          } else {
+            void openIncomingPopup(callId);
+          }
         }
       }
     };
@@ -568,16 +611,37 @@ export function useSipEvents() {
       return true;
     };
     const recheckPopupLayout = async () => {
-      for (const [callId, popup] of incomingPopups) {
+      for (const [callId, popup] of [...incomingPopups]) {
+        if (incomingPopups.get(callId) !== popup) continue;
         if (!canPresent(callId, true) || openingPopup(callId) || layoutDeferred(callId)) continue;
         deferredLayouts.delete(callId);
+        const firstMiss = missingSince.get(popup);
+        const checkedAt = lastAppliedSnapshotSequence;
+        const stillOwnsWindow = () => incomingPopups.get(callId) === popup &&
+          canPresent(callId, true) && !layoutDeferred(callId);
         try {
           const position = await recheckIncomingPopupPosition(popup);
-          if (position === null && canPresent(callId, true) && incomingPopups.get(callId) === popup && !layoutDeferred(callId)) {
-            presentInline(callId);
-            closePopupWindow(callId, popup);
+          if (!stillOwnsWindow()) continue;
+          // Even a no-space result means native code found the window.
+          missingSince.delete(popup);
+          if (position !== null) {
+            unplaceableSince.delete(popup);
+            continue;
           }
-        } catch { /* Terminal events and the next window change can race this check. */ }
+          const now = performance.now();
+          const first = unplaceableSince.get(popup) ?? now;
+          unplaceableSince.set(popup, first);
+          if (now - first < POPUP_LAYOUT_GRACE_MS) continue;
+          presentInline(callId);
+          closePopupWindow(callId, popup);
+        } catch (error) {
+          // Position/monitor errors do not prove destruction. Rediscovery,
+          // a pending action or a terminal event supersedes this lookup.
+          if (error !== MISSING_NATIVE_POPUP || firstMiss === undefined || firstMiss >= checkedAt ||
+              missingSince.get(popup) !== firstMiss || !stillOwnsWindow()) continue;
+          releaseIncomingPopup(callId);
+          void openIncomingPopup(callId);
+        }
       }
     };
     const scheduleLayoutCheck = () => {

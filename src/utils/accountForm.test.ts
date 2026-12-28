@@ -64,9 +64,9 @@ describe("SIP account form", () => {
     expect(accountFormToPayload(validForm())).toMatchObject({
       label: "Work",
       server: "pbx.example.invalid",
-      port: 5061,
-      transport: "tls",
-      srtp: "required",
+      port: 5060,
+      transport: "udp",
+      srtp: "disabled",
       username: "1001",
       password: " password with spaces ",
       domain: "example.invalid",
@@ -79,17 +79,22 @@ describe("SIP account form", () => {
   });
 
   it("changes transport and media together, preserving nonstandard ports", () => {
-    const [secure, tlsOnly, udp] = CONNECTION_PRESETS;
-    const compatibility = withConnectionPreset(validForm(), udp);
-    expect(accountFormToPayload(compatibility)).toMatchObject({
-      port: 5060, transport: "udp", srtp: "disabled",
+    const [udp, tcp, mixed, tlsOnly, secure] = CONNECTION_PRESETS;
+    const protectedForm = withConnectionPreset(validForm(), secure);
+    expect(accountFormToPayload(protectedForm)).toMatchObject({
+      port: 5061, transport: "tls", srtp: "required",
     });
-    expect(withConnectionPreset(compatibility, secure)).toEqual(validForm());
-    expect(accountFormToPayload(withConnectionPreset(compatibility, tlsOnly))).toMatchObject({
+    expect(withConnectionPreset(protectedForm, udp)).toEqual(validForm());
+    expect(accountFormToPayload(withConnectionPreset(validForm(), tlsOnly))).toMatchObject({
       port: 5061, transport: "tls", srtp: "disabled",
     });
-    expect(withConnectionPreset({ ...compatibility, port: "5150" }, secure).port).toBe("5150");
-    expect(withConnectionPreset({ ...validForm(), port: "5443" }, udp).port).toBe("5443");
+    for (const preset of [udp, tcp, mixed]) {
+      expect(accountFormToPayload(withConnectionPreset(protectedForm, preset))).toMatchObject({
+        port: 5060, transport: preset.transport, srtp: "disabled",
+      });
+      expect(withConnectionPreset({ ...protectedForm, port: "5443" }, preset).port).toBe("5443");
+    }
+    expect(withConnectionPreset({ ...validForm(), port: "5150" }, secure).port).toBe("5150");
   });
 
   it("accepts disabled or bounded keep-alive and rejects invalid numeric drafts", () => {
@@ -165,7 +170,9 @@ describe("SIP account form", () => {
     const values = accountToFormValues(account);
 
     expect(accountAuthenticationBindingChanged(account, values)).toBe(false);
-    expect(accountAuthenticationBindingChanged(account, { ...values, transport: "tls" })).toBe(true);
+    for (const transport of ["tcp", "udpTcp", "tls"] as const) {
+      expect(accountAuthenticationBindingChanged(account, { ...values, transport })).toBe(true);
+    }
     expect(accountAuthenticationBindingChanged(
       { ...account, transport: "tls" }, { ...values, transport: "tls", srtp: "required" },
     )).toBe(true);

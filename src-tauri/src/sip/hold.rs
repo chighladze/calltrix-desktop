@@ -34,7 +34,7 @@ pub(super) struct HoldTransaction {
 
 impl HoldTransaction {
     fn retransmission_packet(mut packet: String, destination: SocketAddr) -> String {
-        if super::wire::is_tls(destination) {
+        if super::wire::is_stream(destination) {
             // Reliable transports never use Timer A. Release SDES and
             // Authorization bytes immediately after the first send.
             zeroize::Zeroize::zeroize(&mut packet);
@@ -89,7 +89,7 @@ impl HoldTransaction {
     }
 
     fn retransmission_due(&mut self, now: Instant) -> bool {
-        if super::wire::is_tls(self.destination)
+        if super::wire::is_stream(self.destination)
             || now >= self.deadline
             || self.provisional_received
             || now < self.next_send
@@ -103,7 +103,7 @@ impl HoldTransaction {
 }
 
 impl SipEngine {
-    /// IPC completes on the SIP result, not just on a successful UDP send.
+    /// IPC completes on the SIP result, after transport acceptance.
     pub async fn hold_call(&self, call_id: u32, hold: bool) -> Result<(), String> {
         let Some(result) = self.start_hold_call(call_id, hold)? else {
             return Ok(());
@@ -343,17 +343,19 @@ pub(in crate::sip) mod tests {
     }
 
     #[test]
-    fn tls_hold_keeps_the_deadline_without_replaying_or_storing_sdes() {
+    fn stream_hold_keeps_the_deadline_without_replaying_or_storing_the_offer() {
         let now = Instant::now();
-        let flow = "[fd43:5458::1]:5061".parse().unwrap();
-        let (tx, _rx) = oneshot::channel();
-        let mut hold = HoldTransaction::new(true, "synthetic offer".into(), flow, tx, now);
-        assert!(hold.packet.is_empty());
-        assert!(!hold.retransmission_due(now + INVITE_T1));
-        hold.restart("synthetic retry".into(), flow, now + INVITE_T1);
-        assert!(hold.packet.is_empty());
-        assert!(!hold.retransmission_due(now + Duration::from_secs(3)));
-        assert_eq!(hold.deadline, now + HOLD_TIMEOUT);
+        for peer in ["[fd43:5458::1]:5061", "[fd43:5443::1]:5060"] {
+            let flow = peer.parse().unwrap();
+            let (tx, _rx) = oneshot::channel();
+            let mut hold = HoldTransaction::new(true, "synthetic offer".into(), flow, tx, now);
+            assert!(hold.packet.is_empty());
+            assert!(!hold.retransmission_due(now + INVITE_T1));
+            hold.restart("synthetic retry".into(), flow, now + INVITE_T1);
+            assert!(hold.packet.is_empty());
+            assert!(!hold.retransmission_due(now + Duration::from_secs(3)));
+            assert_eq!(hold.deadline, now + HOLD_TIMEOUT);
+        }
     }
 
     #[test]

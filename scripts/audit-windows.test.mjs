@@ -3,9 +3,9 @@ import test from 'node:test';
 import { verifyAudit } from './audit-windows.mjs';
 import { cargoTreeArgs } from './cargo-tree.mjs';
 
-const tree = 'calltrix v0.1.0 (example)|default\ntauri v2.12.5|\nrusqlite v0.41.1|\nwindows-sys v0.59.0|\ntauri-build v2.7.4|';
-const scope = { version: '0.1.0', channel: 'alpha', target: 'x86_64-pc-windows-msvc' };
-const lock = '[[package]]\nname = "calltrix"\nversion = "0.1.0"\n' +
+const tree = 'calltrix v0.1.1 (example)|default\ntauri v2.12.5|\nrusqlite v0.41.1|\nwindows-sys v0.59.0|\ntauri-build v2.7.4|';
+const scope = { version: '0.1.1', channel: 'alpha', target: 'x86_64-pc-windows-msvc' };
+const lock = '[[package]]\nname = "calltrix"\nversion = "0.1.1"\n' +
   '[[package]]\nname = "chrono"\nversion = "0.4.43"\nsource = "registry+https://github.com/rust-lang/crates.io-index"\n';
 const candidate = {
   database: { 'advisory-count': 1 }, lockfile: { 'dependency-count': 2 },
@@ -60,7 +60,7 @@ test('accept only reviewed lockfile versions without Windows build or runtime ed
 
 test('a clean report cannot extend this exception to another release or platform', () => {
   const clean = { ...candidate, warnings: {} };
-  for (const other of [{ version: '0.1.1' }, { channel: 'stable' }, { channel: undefined },
+  for (const other of [{ version: '0.1.0' }, { version: '0.1.2' }, { channel: 'stable' }, { channel: undefined },
     { target: 'x86_64-unknown-linux-gnu' }, { target: 'aarch64-pc-windows-msvc' }]) {
     assert.throws(() => verifyAudit(clean, { ...scope, ...other }, tree, tree, lock), /requires Windows/);
   }

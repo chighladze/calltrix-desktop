@@ -22,6 +22,7 @@ use super::types::{CachedMessageResponse, InboundMessageTransactionKey};
 use super::validation::{
     normalize_dial_target, validate_account, validate_message_content, MAX_MESSAGE_BYTES,
 };
+use super::USER_AGENT;
 use super::{SipEngine, SipEvent};
 
 const OUTBOUND_MESSAGE_TIMEOUT: Duration = Duration::from_secs(32);
@@ -52,13 +53,12 @@ fn is_final_message_response(status: u16) -> bool {
     status >= 200
 }
 
-fn parse_message_response(msg: &str) -> Option<ParsedMessageResponse<'_>> {
+fn parse_message_response(msg: &str, src: SocketAddr) -> Option<ParsedMessageResponse<'_>> {
     let call_id = extract_single_header(msg, "Call-ID")?;
     if call_id.is_empty() {
         return None;
     }
-    let via = extract_header(msg, "Via")?;
-    let via_branch = extract_param(via, "branch")?;
+    let via_branch = super::transaction::response_branch(msg, src)?;
     let mut cseq_parts = extract_single_header(msg, "CSeq")?.split_whitespace();
     let cseq = cseq_parts.next()?.parse::<u32>().ok()?;
     if !cseq_parts
@@ -129,11 +129,7 @@ fn parse_incoming_message<'a>(
 
     let via = extract_header(msg, "Via").ok_or(IncomingMessageError::BadRequest)?;
     if via.split_whitespace().next().map_or(true, |transport| {
-        !transport.eq_ignore_ascii_case(if super::wire::is_tls(source) {
-            "SIP/2.0/TLS"
-        } else {
-            "SIP/2.0/UDP"
-        })
+        !transport.eq_ignore_ascii_case(super::wire::via_protocol(source))
     }) {
         return Err(IncomingMessageError::BadRequest);
     }
@@ -268,7 +264,7 @@ impl SipEngine {
             })
     }
 
-    pub(crate) fn send_message_with_id(
+    pub(crate) async fn send_message_with_id(
         &self,
         number: &str,
         content: &str,
@@ -313,7 +309,7 @@ impl SipEngine {
              CSeq: 1 MESSAGE\r\n\
              Contact: <sip:{user}@{ip}:{port}>\r\n\
              Content-Type: text/plain; charset=utf-8\r\n\
-             User-Agent: Calltrix/0.1.0\r\n\
+             User-Agent: {USER_AGENT}\r\n\
              Content-Length: {content_len}\r\n\r\n{content}",
             display = account.display_name,
             user = account.username,
@@ -321,8 +317,10 @@ impl SipEngine {
             rport = self.via_rport_param(),
         );
 
-        // The persisted recipient and account belong to the same delivery
-        // attempt. Keep the current binding stable through the UDP send.
+        let resolved = self
+            .initial_request_destination(account, &registration_id, resolved, msg.len())
+            .await?;
+        // Keep the current binding stable through dispatch.
         let registrations = self.registered_accounts.read();
         if !registrations
             .get(&account.id)
@@ -548,7 +546,7 @@ impl SipEngine {
     }
 
     pub(super) fn handle_message_response(&self, msg: &str, status: u16, src: SocketAddr) {
-        let Some(response) = parse_message_response(msg) else {
+        let Some(response) = parse_message_response(msg, src) else {
             debug!("[SIP] Dropped malformed MESSAGE response");
             return;
         };
@@ -638,20 +636,23 @@ mod tests {
             .clone();
         assert!(engine.message_binding_active(&account.id, "registration-call-id"));
         assert!(!engine.message_binding_active(&account.id, "previous-registration"));
-        let send =
-            |a: &Account| engine.send_message_with_id("1002", "synthetic", a, "original-id".into());
+        let send = async |a: &Account| {
+            engine
+                .send_message_with_id("1002", "synthetic", a, "original-id".into())
+                .await
+        };
         let mut edited = account.clone();
         edited.server = "other.invalid".into();
-        assert!(send(&edited).is_err());
+        assert!(send(&edited).await.is_err());
         assert!(peer.try_recv_from(&mut [0; 2048]).is_err());
-        assert_eq!(send(&account).unwrap(), "original-id");
+        assert_eq!(send(&account).await.unwrap(), "original-id");
         let mut bytes = [0; 2048];
         let (len, _) = tokio::time::timeout(Duration::from_secs(2), peer.recv_from(&mut bytes))
             .await
             .unwrap()
             .unwrap();
         assert!(bytes[..len].starts_with(b"MESSAGE "));
-        assert!(send(&account).is_err());
+        assert!(send(&account).await.is_err());
         assert!(peer.try_recv_from(&mut bytes).is_err());
         assert_eq!(
             engine
@@ -776,7 +777,16 @@ Via: SIP/2.0/UDP 192.0.2.20:5060;branch=z9hG4bK-outbound\r\n\
 Call-ID: outbound-message\r\n\
 CSeq: 1 MESSAGE\r\n\
 Content-Length: 0\r\n\r\n";
-        let parsed = parse_message_response(response).unwrap();
+        let udp = "192.0.2.10:5090".parse().unwrap();
+        let parsed = parse_message_response(response, udp).unwrap();
+        assert!(
+            parse_message_response(&response.replace("SIP/2.0/UDP", "SIP/2.0/TCP"), udp).is_none()
+        );
+        let duplicate = response.replace(
+            "Call-ID:",
+            "Via: SIP/2.0/UDP 127.0.0.1;branch=other\r\nCall-ID:",
+        );
+        assert!(parse_message_response(&duplicate, udp).is_none());
         assert_eq!(parsed.call_id, "outbound-message");
         assert_eq!(parsed.via_branch, "z9hG4bK-outbound");
         assert_eq!(parsed.cseq, 1);
@@ -797,13 +807,13 @@ Content-Length: 0\r\n\r\n";
         let wrong_cseq = response.replace("1 MESSAGE", "2 MESSAGE");
         assert!(!message_response_matches(
             &transaction,
-            &parse_message_response(&wrong_cseq).unwrap(),
+            &parse_message_response(&wrong_cseq, udp).unwrap(),
             "192.0.2.10:5060".parse().unwrap()
         ));
         let wrong_branch = response.replace("z9hG4bK-outbound", "z9hG4bK-other");
         assert!(!message_response_matches(
             &transaction,
-            &parse_message_response(&wrong_branch).unwrap(),
+            &parse_message_response(&wrong_branch, udp).unwrap(),
             "192.0.2.10:5060".parse().unwrap()
         ));
         assert!(!message_response_matches(
@@ -811,11 +821,14 @@ Content-Length: 0\r\n\r\n";
             &parsed,
             "198.51.100.20:5060".parse().unwrap()
         ));
-        assert!(parse_message_response(&response.replace("MESSAGE", "INVITE")).is_none());
-        assert!(parse_message_response(&response.replace(
-            "Call-ID: outbound-message",
-            "Call-ID: outbound-message\r\ni: duplicate"
-        ))
+        assert!(parse_message_response(&response.replace("MESSAGE", "INVITE"), udp).is_none());
+        assert!(parse_message_response(
+            &response.replace(
+                "Call-ID: outbound-message",
+                "Call-ID: outbound-message\r\ni: duplicate"
+            ),
+            udp
+        )
         .is_none());
     }
 }

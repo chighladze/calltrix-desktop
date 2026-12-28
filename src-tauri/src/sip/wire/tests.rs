@@ -94,8 +94,8 @@ async fn trusted_flow_routes_replies_and_cannot_be_reused_after_close() {
         let token = connected.unwrap();
         assert!(is_tls(token));
         assert_eq!(physical_peer(token), peer);
-        assert_eq!(wire.local_tls_addr(token), Some(client));
-        assert_eq!(wire.tls_flows(), vec![token]);
+        assert_eq!(wire.local_stream_addr(token), Some(client));
+        assert_eq!(wire.stream_flows(), vec![token]);
         if let Some(old) = first {
             assert_ne!(token.ip(), physical_peer(token).ip());
             assert_ne!(token, old);
@@ -162,7 +162,7 @@ async fn trusted_flow_routes_replies_and_cannot_be_reused_after_close() {
             matches!(timeout(WAIT, wire.receive(&mut buffer)).await.unwrap().unwrap(),
             WireEvent::Closed(source) if source == token)
         );
-        assert!(wire.local_tls_addr(token).is_none());
+        assert!(wire.local_stream_addr(token).is_none());
         assert!(wire.send_to(request.as_bytes(), token).await.is_err());
     }
 }
@@ -186,7 +186,7 @@ async fn untrusted_or_wrong_hostname_never_exposes_a_flow_or_downgrades() {
         let message = result.unwrap_err();
         assert!(message.contains("TLS") && message.contains("certificate"));
         assert!(!message.contains(name));
-        assert!(wire.tls_flows().is_empty());
+        assert!(wire.stream_flows().is_empty());
         assert!(
             timeout(Duration::from_millis(100), plain.recv(&mut [0; 64]))
                 .await
@@ -212,7 +212,7 @@ async fn shutdown_cancels_a_pending_handshake_and_rejects_another_connection() {
     .unwrap();
     assert!(result.is_err());
     assert!(wire.connect_tls("pbx.invalid", peer).await.is_err());
-    assert!(wire.tls_flows().is_empty());
+    assert!(wire.stream_flows().is_empty());
 }
 
 #[tokio::test]
@@ -255,6 +255,184 @@ async fn framing_is_octet_exact_bounded_and_rejects_ambiguous_lengths() {
 }
 
 #[test]
+fn mixed_transport_uses_serialized_byte_count_and_pins_stream_identities() {
+    assert!(!uses_tcp_for_size(1300));
+    assert!(uses_tcp_for_size(1301));
+    let peer: SocketAddrV4 = "192.0.2.1:5060".parse().unwrap();
+    let tcp = StreamKind::Tcp.flow_token(peer, 1);
+    let tls = StreamKind::Tls.flow_token(peer, 1);
+    let udp = SocketAddr::V4(peer);
+    assert_eq!(via_protocol(udp), "SIP/2.0/UDP");
+    assert_eq!(via_protocol(tcp), "SIP/2.0/TCP");
+    assert_eq!(via_protocol(tls), "SIP/2.0/TLS");
+    assert!(is_tcp(tcp) && is_stream(tcp) && !is_tls(tcp));
+    assert!(is_tls(tls) && is_stream(tls) && !is_tcp(tls));
+    assert!(!is_tls(udp) && !is_stream(udp) && !is_tcp(udp));
+    assert_eq!(physical_peer(tcp), udp);
+    assert_eq!(physical_peer(tls), udp);
+    assert!(matches_peer(udp, SocketAddr::new(udp.ip(), 5099)));
+    assert!(!matches_peer(tcp, SocketAddr::new(tcp.ip(), 5099)));
+    assert!(!matches_peer(tcp, StreamKind::Tcp.flow_token(peer, 2)));
+    assert!(!matches_peer(tcp, tls));
+    assert!(!matches_peer(tcp, udp));
+    assert!(!matches_peer(udp, tcp));
+}
+
+#[tokio::test]
+async fn tcp_flow_frames_requests_rejects_wrong_via_and_closes_on_invalid_length() {
+    let wire = socket().await;
+    let (listener, udp) = tls_peer_with_udp_probe().await.unwrap();
+    let peer = listener.local_addr().unwrap();
+    let token = timeout(WAIT, wire.connect_tcp(peer))
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(is_tcp(token) && !is_tls(token));
+    let (mut server, client) = timeout(WAIT, listener.accept()).await.unwrap().unwrap();
+    assert_eq!(wire.local_stream_addr(token), Some(client));
+    let request = register(wire.local_addr().unwrap().port());
+    assert_eq!(
+        wire.send_to(request.as_bytes(), token).await.unwrap(),
+        request.len()
+    );
+    let frame = timeout(
+        WAIT,
+        framing::next_packet(&mut BufReader::new(&mut server), WAIT),
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    let frame = std::str::from_utf8(&frame).unwrap();
+    assert!(frame.contains(&format!(
+        "Via: SIP/2.0/TCP {client};branch=z9hG4bK-wire;rport"
+    )));
+    assert!(frame.contains(&format!("Contact: <sip:100@{client};transport=tcp>")));
+    assert!(wire.try_send_to(frame.as_bytes(), peer).is_err());
+    assert!(wire.try_send_to(RESPONSE.as_bytes(), token).is_err());
+    assert!(wire
+        .try_send_to(request.as_bytes(), "[::1]:5060".parse().unwrap())
+        .is_err());
+    let tcp_response = RESPONSE.replace("/TLS ", "/TCP ");
+    server.write_all(RESPONSE.as_bytes()).await.unwrap();
+    server
+        .write_all(RESPONSE.replace("/TLS ", "/UDP ").as_bytes())
+        .await
+        .unwrap();
+    server
+        .write_all(&tcp_response.as_bytes()[..17])
+        .await
+        .unwrap();
+    let mut buffer = [0u8; 1024];
+    assert!(
+        timeout(Duration::from_millis(20), wire.receive(&mut buffer))
+            .await
+            .is_err()
+    );
+    server
+        .write_all(&tcp_response.as_bytes()[17..])
+        .await
+        .unwrap();
+    server.write_all(tcp_response.as_bytes()).await.unwrap();
+    for _ in 0..2 {
+        let WireEvent::Packet(size, source) = timeout(WAIT, wire.receive(&mut buffer))
+            .await
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("expected complete TCP frame")
+        };
+        assert_eq!(source, token);
+        assert_eq!(&buffer[..size], tcp_response.as_bytes());
+    }
+    server
+        .write_all(
+            tcp_response
+                .replace("Content-Length: 0", "Content-Length: 0\r\nl: 0")
+                .as_bytes(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        matches!(timeout(WAIT, wire.receive(&mut buffer)).await.unwrap().unwrap(),
+        WireEvent::Closed(source) if source == token)
+    );
+    assert!(wire.send_to(request.as_bytes(), token).await.is_err());
+    assert!(timeout(Duration::from_millis(50), udp.recv(&mut buffer))
+        .await
+        .is_err());
+}
+
+#[tokio::test]
+async fn tcp_and_tls_share_bounded_slots_and_reject_connections_after_shutdown() {
+    let wire = socket().await;
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let peer = listener.local_addr().unwrap();
+    let mut sockets = Vec::new();
+    for _ in 0..MAX_FLOWS {
+        let token = timeout(WAIT, wire.connect_tcp(peer))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(is_tcp(token));
+        sockets.push(timeout(WAIT, listener.accept()).await.unwrap().unwrap().0);
+    }
+    assert_eq!(wire.stream_flows().len(), MAX_FLOWS);
+    assert!(wire.connect_tcp(peer).await.is_err());
+    wire.set_test_client_config(test_pair(true).1);
+    assert!(timeout(WAIT, wire.connect_tls("pbx.invalid", peer))
+        .await
+        .unwrap()
+        .is_err());
+    wire.shutdown();
+    assert!(wire.stream_flows().is_empty());
+    assert!(wire.connect_tcp(peer).await.is_err());
+    for mut stream in sockets {
+        assert_eq!(
+            timeout(WAIT, stream.read(&mut [0])).await.unwrap().unwrap(),
+            0
+        );
+    }
+}
+
+#[test]
+fn sdes_lines_cannot_leave_on_tcp_or_udp() {
+    let local = "127.0.0.1:5999".parse().unwrap();
+    for line in ["a=crypto:1 synthetic", " A=CRYPTO:1 synthetic"] {
+        let request = register(5060).replace(
+            "Content-Length: 0\r\n\r\n",
+            &format!("Content-Length: {}\r\n\r\n{line}", line.len()),
+        );
+        assert!(framing::check_udp(request.as_bytes()).is_err());
+        assert!(framing::stream_packet(request.as_bytes(), local, 5060, StreamKind::Tcp).is_err());
+        assert!(framing::stream_packet(request.as_bytes(), local, 5060, StreamKind::Tls).is_ok());
+    }
+}
+
+#[test]
+fn stream_contact_preserves_only_the_generated_unregister_expiry() {
+    let local = "127.0.0.1:5999".parse().unwrap();
+    let request = register(5060).replace(">\r\n", ">;expires=0\r\nExpires: 0\r\n");
+    for (kind, transport) in [(StreamKind::Tcp, "tcp"), (StreamKind::Tls, "tls")] {
+        let frame = framing::stream_packet(request.as_bytes(), local, 5060, kind).unwrap();
+        let frame = std::str::from_utf8(&frame).unwrap();
+        assert!(frame.contains(&format!(
+            "Contact: <sip:100@{local};transport={transport}>;expires=0\r\nExpires: 0\r\n"
+        )));
+        for bad in [
+            request.replace("REGISTER ", "INVITE "),
+            request.replace(";expires=0", ";expires=1"),
+            request.replace(";expires=0", ";expires=0;x=1"),
+            request.replace("Expires: 0", "Expires: 300"),
+            request.replace("Expires: 0\r\n", ""),
+            request.replace("Expires: 0", "Expires: 0\r\nExpires: 300"),
+            request.replace("Expires: 0", "Expires: 0\r\nexpires \t: 300"),
+        ] {
+            assert!(framing::stream_packet(bad.as_bytes(), local, 5060, kind).is_err());
+        }
+    }
+}
+
+#[test]
 fn updates_local_contacts_preserving_reply_via_redirect_target_and_body() {
     let address = "127.0.0.1:5999".parse().unwrap();
     let body =
@@ -266,19 +444,21 @@ fn updates_local_contacts_preserving_reply_via_redirect_target_and_body() {
         Contact: <sip:100@127.0.0.1:5060>\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
-    let frame = framing::tls_packet(packet.as_bytes(), address, 5060).unwrap();
+    let frame = framing::stream_packet(packet.as_bytes(), address, 5060, StreamKind::Tls).unwrap();
     let frame = std::str::from_utf8(&frame).unwrap();
     assert!(frame.contains("Contact: <sip:100@127.0.0.1:5999;transport=tls>"));
     assert!(frame.contains("Via: SIP/2.0/UDP 192.0.2.15:5060;branch=z9hG4bK-y"));
     assert!(frame.ends_with(body));
-    let preformatted = framing::tls_packet(frame.as_bytes(), address, 5060).unwrap();
+    let preformatted =
+        framing::stream_packet(frame.as_bytes(), address, 5060, StreamKind::Tls).unwrap();
     assert_eq!(preformatted.as_slice(), frame.as_bytes());
     let local = frame.replace(":5999;transport=tls>", ":5999>");
-    let updated = framing::tls_packet(local.as_bytes(), address, 5060).unwrap();
+    let updated = framing::stream_packet(local.as_bytes(), address, 5060, StreamKind::Tls).unwrap();
     assert_eq!(updated.as_slice(), frame.as_bytes());
 
     let redirect = packet.replace("200 OK", "302 Moved Temporarily");
-    let frame = framing::tls_packet(redirect.as_bytes(), address, 5060).unwrap();
+    let frame =
+        framing::stream_packet(redirect.as_bytes(), address, 5060, StreamKind::Tls).unwrap();
     assert_eq!(frame.as_slice(), redirect.as_bytes());
     assert!(framing::check_udp(frame.as_slice()).is_err());
     assert!(framing::check_udp(

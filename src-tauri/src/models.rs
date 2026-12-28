@@ -22,6 +22,8 @@ pub enum Transport {
     #[default]
     Udp,
     Tcp,
+    #[serde(rename = "udpTcp")]
+    UdpTcp,
     Tls,
 }
 
@@ -989,6 +991,7 @@ pub enum CallMediaError {
 #[serde(rename_all = "camelCase")]
 pub enum CallMediaSecurity {
     UdpRtp,
+    TcpRtp,
     TlsRtp,
     TlsSrtp,
 }
@@ -1150,6 +1153,32 @@ mod contract_tests {
     #[test]
     fn account_contract() {
         assert_round_trip::<Account>("account.json");
+    }
+
+    #[test]
+    fn sip_transport_contract() {
+        let values = fixture("sip_transports.json");
+        let transports = [
+            Transport::Udp,
+            Transport::Tcp,
+            Transport::UdpTcp,
+            Transport::Tls,
+        ];
+        let media = [
+            CallMediaSecurity::UdpRtp,
+            CallMediaSecurity::TcpRtp,
+            CallMediaSecurity::TlsRtp,
+            CallMediaSecurity::TlsSrtp,
+        ];
+        assert_eq!(values["transports"], serde_json::json!(transports));
+        assert_eq!(values["mediaSecurity"], serde_json::json!(media));
+        assert_eq!(Transport::default(), Transport::Udp);
+        for value in values["transports"].as_array().unwrap() {
+            let mut payload = fixture("account_payload.json");
+            payload["transport"] = value.clone();
+            let parsed: AccountPayload = serde_json::from_value(payload).unwrap();
+            assert_eq!(&serde_json::json!(parsed.transport), value);
+        }
     }
 
     #[test]

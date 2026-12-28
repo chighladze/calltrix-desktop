@@ -1,5 +1,5 @@
 import type { Account, AccountPayload, SrtpMode, Transport } from "../types";
-import { CONNECTION_PRESETS, type SipConnectionPreset } from "./productCapabilities";
+import { DEFAULT_CONNECTION_PRESET, type SipConnectionPreset } from "./productCapabilities";
 import {
   getDialingPrefixBackendError,
   getDialingPrefixValidationError,
@@ -69,7 +69,7 @@ export const ACCOUNT_FORM_FIELD_ORDER: readonly AccountFormField[] = [
 export const DEFAULT_ACCOUNT_FORM: AccountFormValues = {
   label: "",
   server: "",
-  port: CONNECTION_PRESETS[0].port,
+  port: DEFAULT_CONNECTION_PRESET.port,
   username: "",
   password: "",
   domain: "",
@@ -77,8 +77,8 @@ export const DEFAULT_ACCOUNT_FORM: AccountFormValues = {
   displayName: "",
   dialingPrefix: "",
   proxy: "",
-  transport: CONNECTION_PRESETS[0].transport,
-  srtp: CONNECTION_PRESETS[0].srtp,
+  transport: DEFAULT_CONNECTION_PRESET.transport,
+  srtp: DEFAULT_CONNECTION_PRESET.srtp,
   iceEnabled: false,
   stunServer: "",
   keepAlive: "15",

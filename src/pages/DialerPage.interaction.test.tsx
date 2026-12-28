@@ -87,7 +87,7 @@ describe("compact Dialer workflow", () => {
   it.each([
     ["missing", "unregistered", undefined, "Add or select"],
     ["disabled", "registered", { ...account, enabled: false }, "disabled"],
-    ["unsupported", "registered", { ...account, transport: "tcp" }, "unsupported"],
+    ["unsupported", "registered", { ...account, transport: "tcp", srtp: "required" }, "unsupported"],
     ["offline", "unregistered", account, "offline"],
     ["connecting", "registering", account, "Connecting"],
     ["disconnecting", "unregistering", account, "Disconnecting"],
@@ -99,7 +99,9 @@ describe("compact Dialer workflow", () => {
     await mount(); edit("2002");
     expect(button("Call").props.disabled).toBe(true);
     await click("Call");
-    expect(text(renderer!.root)).toContain(message);
+    expect(text(renderer!.root)).not.toContain(message);
+    expect(button("Call").props.title).toContain(message);
+    expect(button("Call").props.title).not.toContain("Sensitive server response");
     expect(text(renderer!.root)).not.toContain("Sensitive server response");
     expect(callApi.make).not.toHaveBeenCalled(); expect(accountApi.register).not.toHaveBeenCalled();
   });
@@ -133,6 +135,7 @@ describe("compact Dialer workflow", () => {
 
   it("mounts account options only while open and marks the selected option for initial focus", async () => {
     await mount();
+    expect(text(renderer!.root)).not.toContain("Online · Ready to call");
     expect(button("Select SIP account").props.className).toContain("max-w-[220px]");
     expect(button("Select SIP account").props.className).toContain("rounded-full");
     expect(button("Add SIP account").props.className).toContain("rounded-full");
@@ -141,8 +144,10 @@ describe("compact Dialer workflow", () => {
     expect(renderer!.root.findByProps({ role: "dialog" }).props["aria-modal"]).toBe("true");
     const selected = renderer!.root.findByProps({ "data-dialog-initial-focus": "true" });
     expect(selected.props["aria-pressed"]).toBe(true);
+    expect(text(selected)).toContain("Online · Ready to call");
     await act(async () => selected.props.onClick());
     expect(renderer!.root.findAllByProps({ role: "dialog" })).toHaveLength(0);
+    expect(text(renderer!.root)).not.toContain("Online · Ready to call");
   });
 
   it("blocks Call while the previous account is awaiting confirmed Offline", async () => {
@@ -162,7 +167,8 @@ describe("compact Dialer workflow", () => {
     expect(accountApi.unregister).toHaveBeenCalledWith(account.id);
     expect(useAccountStore.getState().getStatus(account.id)).toBe("unregistering");
     expect(button("Call").props.disabled).toBe(true);
-    expect(text(renderer!.root)).toContain("Finishing account switch");
+    expect(text(renderer!.root)).not.toContain("Finishing account switch");
+    expect(button("Call").props.title).toContain("Finishing account switch");
     expect(callApi.make).not.toHaveBeenCalled();
 
     await act(async () => { pending.resolve(); await pending.promise; await Promise.resolve(); });
@@ -265,21 +271,26 @@ describe("compact Dialer workflow", () => {
     expect(callApi.make).not.toHaveBeenCalled();
   });
 
-  it("dismisses incoming error presentation with Escape without clearing an unconfirmed call guard", async () => {
+  it("leaves failed answers to the popup and keeps the dialer blocked while confirmation is pending", async () => {
     await mount();
+    edit("2002");
+    expect(button("Call").props.disabled).toBe(false);
     act(() => useCallStore.getState().addActiveCall({ ...active("3003"), direction: "incoming", state: "ringing" }));
     act(() => {
       useCallStore.setState({ answerUnconfirmedCallIds: [42] });
       publishIncomingCallActionUpdate({ callId: 42, action: "answer", phase: "failed", message: "Could not answer the incoming call." });
     });
-    const dialog = renderer!.root.find(node => node.type === "div" && node.props.role === "alertdialog");
-    expect(dialog.props["aria-describedby"]).toBeTruthy();
+    expect(button("Answer incoming call")).toBeUndefined();
+    expect(button("Call").props.disabled).toBe(true);
+    expect(renderer!.root.findAllByProps({ role: "alertdialog" })).toHaveLength(0);
+    await click("Call");
     const event = Object.assign(new Event("keydown", { cancelable: true }), { key: "Escape" });
     act(() => { document.dispatchEvent(event); });
-    expect(event.defaultPrevented).toBe(true);
+    expect(event.defaultPrevented).toBe(false);
     expect(renderer!.root.findAllByProps({ role: "alertdialog" })).toHaveLength(0);
     expect(useCallStore.getState().answerUnconfirmedCallIds).toEqual([42]);
     expect(callApi.make).not.toHaveBeenCalled();
+    expect(useCallStore.getState().dialInput).toBe("2002");
   });
 
   it("retries failed Redial history and keeps Contact bound to the current input", async () => {

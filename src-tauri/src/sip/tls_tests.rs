@@ -3,9 +3,8 @@ use crate::models::{Account, CallState, SrtpMode, Transport};
 use std::sync::{atomic::AtomicBool, Arc};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
-use tokio::net::{TcpListener, TcpStream, UdpSocket};
+use tokio::net::{TcpListener, UdpSocket};
 use tokio::time::timeout;
-use tokio_rustls::server::TlsStream;
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -39,28 +38,39 @@ async fn eof_during_unregister_blocks_other_identities_until_expiry_but_allows_r
     downgraded.transport = Transport::Udp;
     assert!(engine.tls_handover_blocked(&downgraded, now));
 }
-type Peer = BufReader<TlsStream<TcpStream>>;
+async fn client(listener: &TcpListener, transport: Transport) -> (Arc<SipEngine>, Account) {
+    let mut account =
+        inbound::tests::context("1001", "pbx.example", "127.0.0.1", false, false).account;
+    account.server = "127.0.0.1".into();
+    account.port = listener.local_addr().unwrap().port();
+    account.srtp = if transport == Transport::Tls {
+        SrtpMode::Required
+    } else {
+        SrtpMode::Disabled
+    };
+    account.transport = transport;
+
+    let socket = wire::SipSocket::from(UdpSocket::bind("127.0.0.1:0").await.unwrap());
+    let mut engine = SipEngine::without_transport_for_test();
+    engine.socket = Some(Arc::new(socket));
+    (Arc::new(engine), account)
+}
 
 async fn test_endpoint(
     listener: &TcpListener,
     trust: bool,
 ) -> (Arc<SipEngine>, Account, tokio_rustls::TlsAcceptor) {
-    let mut account =
-        inbound::tests::context("1001", "pbx.example", "127.0.0.1", false, false).account;
-    account.server = "127.0.0.1".into();
-    account.port = listener.local_addr().unwrap().port();
-    account.transport = Transport::Tls;
-    account.srtp = SrtpMode::Required;
-
+    let (engine, account) = client(listener, Transport::Tls).await;
     let (acceptor, config) = wire::tests::test_pair(trust);
-    let socket = wire::SipSocket::from(UdpSocket::bind("127.0.0.1:0").await.unwrap());
-    socket.set_test_client_config(config);
-    let mut engine = SipEngine::without_transport_for_test();
-    engine.socket = Some(Arc::new(socket));
-    (Arc::new(engine), account, acceptor)
+    engine
+        .socket
+        .as_ref()
+        .unwrap()
+        .set_test_client_config(config);
+    (engine, account, acceptor)
 }
 
-async fn read_packet(peer: &mut Peer) -> String {
+async fn read_packet<S: tokio::io::AsyncRead + Unpin>(peer: &mut BufReader<S>) -> String {
     timeout(WAIT, async {
         let mut text = String::new();
         while !text.ends_with("\r\n\r\n") {
@@ -77,17 +87,28 @@ async fn read_packet(peer: &mut Peer) -> String {
         text
     })
     .await
-    .expect("SIP packet over verified TLS")
+    .expect("SIP packet over the connected stream")
 }
 
-async fn respond(peer: &mut Peer, message: &str, status: &str, headers: &str) {
+fn response(message: &str, status: &str, headers: &str) -> String {
     let mut response = format!("SIP/2.0 {status}\r\n");
     for name in ["Via", "From", "To", "Call-ID", "CSeq"] {
         let value = super::parsing::extract_header(message, name).unwrap();
         response.push_str(&format!("{name}: {value}\r\n"));
     }
     response.push_str(&format!("{headers}Content-Length: 0\r\n\r\n"));
-    peer.write_all(response.as_bytes()).await.unwrap();
+    response
+}
+
+async fn respond<S: tokio::io::AsyncWrite + Unpin>(
+    peer: &mut S,
+    message: &str,
+    status: &str,
+    headers: &str,
+) {
+    peer.write_all(response(message, status, headers).as_bytes())
+        .await
+        .unwrap();
 }
 
 fn incoming(secure: bool) -> String {
@@ -107,6 +128,152 @@ fn incoming(secure: bool) -> String {
         Content-Type: application/sdp\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     )
+}
+
+#[tokio::test]
+async fn tcp_authenticates_and_rings_on_the_same_connection_without_using_udp() {
+    let (listener, udp) = wire::tests::tls_peer_with_udp_probe().await.unwrap();
+    let (engine, account) = client(&listener, Transport::Tcp).await;
+    let task = tokio::spawn(engine.clone().recv_loop());
+    engine
+        .register_account(&account, &AtomicBool::new(false))
+        .await
+        .unwrap();
+    let (tcp, endpoint) = timeout(WAIT, listener.accept()).await.unwrap().unwrap();
+    let mut peer = BufReader::new(tcp);
+    let request = read_packet(&mut peer).await;
+    assert!(request.starts_with("REGISTER "));
+    assert_eq!(
+        super::parsing::extract_header(&request, "User-Agent"),
+        Some(concat!("Calltrix/", env!("CARGO_PKG_VERSION")))
+    );
+    assert!(request.contains(&format!("Via: SIP/2.0/TCP {endpoint};")));
+    let contact = format!("Contact: <sip:1001@{endpoint};transport=tcp>");
+    assert!(request.contains(&contact));
+    respond(&mut peer, &request, "401 Unauthorized", "WWW-Authenticate: Digest realm=\"pbx.example\", nonce=\"sample\", algorithm=MD5, qop=\"auth\"\r\n").await;
+    let authorized = read_packet(&mut peer).await;
+    assert!(authorized.contains("Authorization: Digest "));
+    assert!(!authorized.contains(&account.password));
+    assert!(authorized.contains(&contact));
+    respond(
+        &mut peer,
+        &authorized,
+        "200 OK",
+        &format!("{contact};expires=300\r\n"),
+    )
+    .await;
+    let invite = incoming(false)
+        .replace("SIP/2.0/TLS", "SIP/2.0/TCP")
+        .replace("transport=tls", "transport=tcp");
+    peer.write_all(invite.as_bytes()).await.unwrap();
+    assert!(read_packet(&mut peer).await.starts_with("SIP/2.0 100 "));
+    let ringing = read_packet(&mut peer).await;
+    assert!(ringing.starts_with("SIP/2.0 180 "));
+    assert!(ringing.contains(&contact));
+    assert_eq!(engine.get_active_calls().len(), 1);
+    assert!(udp.try_recv(&mut [0; 8]).is_err());
+    drop(peer);
+    timeout(WAIT, async {
+        while !engine.registered_accounts.read().is_empty() || !engine.get_active_calls().is_empty()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("lost TCP must release the binding and the call");
+    engine.stop();
+    timeout(WAIT, task).await.unwrap().unwrap();
+}
+
+#[tokio::test]
+async fn mixed_transport_reuses_tcp_for_large_messages_and_keeps_udp_registration() {
+    let (listener, udp) = wire::tests::tls_peer_with_udp_probe().await.unwrap();
+    let (engine, account) = client(&listener, Transport::UdpTcp).await;
+    let task = tokio::spawn(engine.clone().recv_loop());
+    engine
+        .register_account(&account, &AtomicBool::new(false))
+        .await
+        .unwrap();
+    let mut buf = [0; 4096];
+    let (len, endpoint) = timeout(WAIT, udp.recv_from(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    let request = std::str::from_utf8(&buf[..len]).unwrap();
+    assert!(request.starts_with("REGISTER "));
+    assert!(request.contains("Via: SIP/2.0/UDP "));
+    let ok = response(request, "200 OK", "Expires: 300\r\n");
+    udp.send_to(ok.as_bytes(), endpoint).await.unwrap();
+    timeout(WAIT, async {
+        while engine.registered_account_id().is_none() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let registrar = udp.local_addr().unwrap();
+    assert!(engine
+        .initial_request_destination(&account, "stale", registrar, 1600)
+        .await
+        .is_err());
+    engine
+        .send_message_with_id("1002", "short", &account, "small".into())
+        .await
+        .unwrap();
+    let (len, source) = timeout(WAIT, udp.recv_from(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(source, endpoint);
+    assert!(buf[..len].starts_with(b"MESSAGE "));
+    assert!(buf[..len].ends_with(b"short"));
+    let body = "é".repeat(750);
+    engine
+        .send_message_with_id("1002", &body, &account, "large".into())
+        .await
+        .unwrap();
+    let (tcp, local) = timeout(WAIT, listener.accept()).await.unwrap().unwrap();
+    let mut peer = BufReader::new(tcp);
+    let message = read_packet(&mut peer).await;
+    assert!(message.starts_with("MESSAGE "));
+    assert!(message.contains(&format!("Via: SIP/2.0/TCP {local};")));
+    assert!(message.contains(&format!("Contact: <sip:1001@{local};transport=tcp>")));
+    assert!(message.ends_with(&body));
+    engine
+        .send_message_with_id("1002", &body, &account, "another".into())
+        .await
+        .unwrap();
+    assert!(read_packet(&mut peer).await.ends_with(&body));
+    assert_eq!(engine.socket.as_ref().unwrap().stream_flows().len(), 1);
+    drop(peer);
+    timeout(WAIT, async {
+        while engine.registered_accounts.read()[&account.id]
+            .mixed_tcp
+            .is_some()
+        {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("auxiliary EOF should retire just that flow");
+    assert_eq!(
+        engine
+            .ensure_account_registered_with_current_configuration(&account)
+            .unwrap()
+            .1,
+        registrar
+    );
+    engine.unregister_account(&account.id);
+    let (len, source) = timeout(WAIT, udp.recv_from(&mut buf))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(source, endpoint);
+    assert!(std::str::from_utf8(&buf[..len])
+        .unwrap()
+        .contains("Expires: 0"));
+    engine.stop();
+    timeout(WAIT, task).await.unwrap().unwrap();
 }
 
 #[tokio::test]
@@ -182,7 +349,7 @@ async fn certificate_failure_stops_registration_without_udp_retry() {
         .unwrap_err()
         .contains("certificate verification failed"));
     assert!(engine.registered_accounts.read().is_empty());
-    assert!(engine.socket.as_ref().unwrap().tls_flows().is_empty());
+    assert!(engine.socket.as_ref().unwrap().stream_flows().is_empty());
     assert!(timeout(Duration::from_millis(100), plain.recv(&mut [0; 8]))
         .await
         .is_err());

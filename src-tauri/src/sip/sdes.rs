@@ -212,19 +212,23 @@ impl SipCall {
     }
 
     pub(super) fn srtp_active(&self) -> bool {
-        self.media_established() && self.audio_security.installed
+        self.media_established()
+            && self.remote_addr.is_some_and(super::wire::is_tls)
+            && self.audio_security.installed
     }
 
     pub(super) fn media_security(&self) -> Option<CallMediaSecurity> {
         if !self.media_established() {
             return None;
         }
-        match (super::wire::is_tls(self.remote_addr?), self.srtp_active()) {
+        let peer = self.remote_addr?;
+        match (super::wire::is_tls(peer), self.srtp_active()) {
             (true, true) => Some(CallMediaSecurity::TlsSrtp),
             (_, false) if self.audio_security.required() => None,
             (true, false) => Some(CallMediaSecurity::TlsRtp),
-            (false, false) => Some(CallMediaSecurity::UdpRtp),
-            (false, true) => None,
+            (false, false) if super::wire::is_tcp(peer) => Some(CallMediaSecurity::TcpRtp),
+            (false, false) if peer.is_ipv4() => Some(CallMediaSecurity::UdpRtp),
+            (false, _) => None,
         }
     }
 }
@@ -260,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn security_policy_never_sends_sdes_on_udp_or_in_disabled_mode() {
+    fn security_policy_never_sends_sdes_over_cleartext_or_in_disabled_mode() {
         assert!(AudioSecurity::outgoing(&SrtpMode::Required, false).is_none());
         assert!(AudioSecurity::outgoing(&SrtpMode::Optional, true).is_none());
         for tls in [true, false] {
@@ -461,6 +465,20 @@ mod tests {
     }
 
     #[test]
+    fn tcp_reports_plain_rtp_and_never_negotiates_sdes() {
+        let (mut call, _) = pending_call(Instant::now());
+        let tcp = "[fd43:5443::1]:5060".parse().unwrap();
+        let tls = crate::sip::wire::is_tls(tcp);
+        call.remote_addr = Some(tcp);
+        assert_eq!(call.media_security(), Some(CallMediaSecurity::TcpRtp));
+        assert!(!call.srtp_active());
+        assert!(AudioSecurity::outgoing(&SrtpMode::Required, tls).is_none());
+        for mode in [SrtpMode::Required, SrtpMode::Disabled] {
+            assert!(AudioSecurity::incoming(&mode, tls, &offer("1", 3)).is_none());
+        }
+    }
+
+    #[test]
     fn negotiated_security_requires_establishment_and_successful_key_installation() {
         let (mut call, _) = pending_call(Instant::now());
         assert_eq!(call.media_security(), Some(CallMediaSecurity::UdpRtp));
@@ -478,6 +496,9 @@ mod tests {
         assert_eq!(call.media_security(), Some(CallMediaSecurity::TlsSrtp));
         call.state = CallState::OnHold;
         assert_eq!(call.media_security(), Some(CallMediaSecurity::TlsSrtp));
+        call.remote_addr = Some("[fd43:5443::1]:5061".parse().unwrap());
+        assert!(!call.srtp_active());
+        assert_eq!(call.media_security(), None);
         call.disconnect(CallEndReason::MediaFailure, None);
         assert_eq!(call.media_security(), None);
         assert!(call.audio_security.remote.is_none());

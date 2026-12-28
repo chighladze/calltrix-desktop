@@ -29,17 +29,12 @@ import { useAppStore } from "../store/appStore";
 import { useCallStore } from "../store/callStore";
 import type { ActiveCall, CallQualityDiagnostics } from "../types";
 import { useVolumeSettings } from "../hooks/useVolumeSettings";
-import { useIncomingCallActionUpdates } from "../hooks/useIncomingCallActionUpdates";
+import { IncomingAnswerStatus } from "./OutgoingCallStatus";
 import { callApi, conferenceApi, notesApi } from "../utils/api";
 import {
   getCallSpeakerMute,
 } from "../utils/callMutePreference";
-import { declineIncomingCall, hangupCall, setCallHeld, setCallMuted, setCallSpeakerMuted } from "../utils/outgoingCall";
-import { answerIncomingCall } from "../utils/incomingCallAnswer";
-import {
-  reduceIncomingCallActionUpdate,
-  type IncomingCallActionViewState,
-} from "../utils/incomingCallActionChannel";
+import { hangupCall, setCallHeld, setCallMuted, setCallSpeakerMuted } from "../utils/outgoingCall";
 import { copyTextToClipboard } from "../utils/clipboard";
 import { WINDOWS_ALPHA_CAPABILITIES } from "../utils/productCapabilities";
 import {
@@ -82,16 +77,12 @@ export function ActiveCallView({ call }: Props) {
   const callControlUnconfirmed = useCallStore((state) => state.callControlUnconfirmed);
   const hangupPending = useCallStore((state) => state.hangupPendingCallIds.includes(call.callId));
   const hangupUnconfirmed = useCallStore((state) => state.hangupUnconfirmedCallIds.includes(call.callId));
-  const answerPending = useCallStore((state) => state.answerPendingCallIds.includes(call.callId));
-  const answerUnconfirmed = useCallStore((state) => state.answerUnconfirmedCallIds.includes(call.callId));
   const holdBusy = callControlPending[call.callId + ":hold"] === true;
   const muteBusy = callControlPending[call.callId + ":mute"] === true;
   const speakerBusy = callControlPending[call.callId + ":speaker"] === true;
   const holdUnconfirmed = Object.prototype.hasOwnProperty.call(callControlUnconfirmed, call.callId + ":hold");
   const muteUnconfirmed = Object.prototype.hasOwnProperty.call(callControlUnconfirmed, call.callId + ":mute");
   const speakerUnconfirmed = Object.prototype.hasOwnProperty.call(callControlUnconfirmed, call.callId + ":speaker");
-  const [sharedIncomingAction, setSharedIncomingAction] =
-    useState<IncomingCallActionViewState | null>(null);
   const [conferenceBusy, setConferenceBusy] = useState(false);
   const [videoBusy, setVideoBusy] = useState(false);
   const [copiedNumber, setCopiedNumber] = useState(false);
@@ -124,15 +115,6 @@ export function ActiveCallView({ call }: Props) {
   const canCreateConference = eligibleConferenceCalls.length >= 2;
   const conferenceActive = canCreateConference && eligibleConferenceCalls.every((active) => active.inConference);
 
-  const incomingSetup = call.direction === "incoming" && (call.state === "ringing" || call.state === "connecting");
-  useIncomingCallActionUpdates((update) => {
-    if (!incomingSetup || update.callId !== call.callId || update.action !== "answer") return;
-    setSharedIncomingAction((current) => reduceIncomingCallActionUpdate(current, update));
-  });
-
-  const answerResultUnconfirmed = incomingSetup && (answerUnconfirmed || sharedIncomingAction?.unconfirmed === true);
-  const answerBusy = incomingSetup && !answerResultUnconfirmed && (answerPending || sharedIncomingAction?.pending === true);
-  const showIncomingAnswerAction = answerBusy || answerResultUnconfirmed;
   const hasUnconfirmedControl =
     hangupUnconfirmed || holdUnconfirmed || muteUnconfirmed || speakerUnconfirmed;
 
@@ -334,13 +316,19 @@ export function ActiveCallView({ call }: Props) {
   const isDisconnected = call.state === "disconnected";
   const hideConnectedIndicator = showDtmf || showTransfer;
 
-  const isIncomingRinging = call.direction === "incoming" && call.state === "ringing";
   const canCopyRemoteNumber = call.remoteNumber.trim().length > 0;
 
-  // Hide the call view in the main application for incoming calls that are still ringing.
-  // The separate IncomingCallWindow will handle displaying the ringing UI.
-  if (isIncomingRinging) {
-    return null;
+  // Only the popup or its recovery card can act on an unanswered call.
+  if (call.direction === "incoming") {
+    if (call.state === "ringing") return null;
+    if (call.state === "connecting") {
+      return (
+        <div className="flex h-full flex-col items-center justify-center gap-3 px-4 text-center">
+          <h1 className="max-w-full truncate text-xl text-surface-100">{call.remoteName || call.remoteNumber}</h1>
+          <IncomingAnswerStatus key={call.callId} callId={call.callId} />
+        </div>
+      );
+    }
   }
 
   const hasActiveVideo =
@@ -464,7 +452,7 @@ export function ActiveCallView({ call }: Props) {
       )}
 
       {/* In-call controls */}
-      {!isIncomingRinging && !showIncomingAnswerAction && !isDisconnected && (
+      {!isDisconnected && (
       <div className="active-call-actions w-full max-w-[320px] mx-auto mb-2 sm:mb-4 flex flex-col gap-2">
         <div className="grid w-full grid-cols-3 gap-3">
           {PRODUCTION_VIDEO_ENABLED && <CallActionButton
@@ -534,50 +522,7 @@ export function ActiveCallView({ call }: Props) {
       </div>
       )}
 
-      {showIncomingAnswerAction ? (
-        <div className="flex flex-col items-center gap-3 mb-4 sm:mb-6">
-          {answerResultUnconfirmed && (
-            <p role="status" className="text-center text-xs text-warning-300">
-              Answer result unconfirmed. Waiting for the current call state.
-            </p>
-          )}
-          <div className="flex items-center gap-6 sm:gap-10">
-          {/* Answer glowing magic button */}
-          <button
-            type="button"
-            onClick={() => void answerIncomingCall(call.callId).catch(() => {})}
-            disabled={answerBusy || answerResultUnconfirmed}
-            aria-busy={answerBusy}
-            aria-label={answerResultUnconfirmed ? "Answer result unconfirmed; waiting for call state" : "Answer"}
-            className="group relative w-32 h-14 sm:w-40 sm:h-16 rounded-2xl flex items-center justify-center text-white
-                       bg-success-500 hover:bg-success-400 shadow-[0_8px_32px_-8px_rgba(34,197,94,0.5)]
-                       transition-all duration-300 hover:scale-[1.02] active:scale-95 z-10 disabled:cursor-wait disabled:opacity-60"
-            title={answerResultUnconfirmed ? "Answer result unconfirmed; waiting for call state" : answerBusy ? "Answering..." : "Answer"}
-          >
-            <span className="absolute inset-0 rounded-2xl animate-pulse bg-success-500/20 pointer-events-none z-0" />
-            <div className="flex items-center gap-3">
-              <PhoneOff className="w-6 h-6 sm:w-7 sm:h-7 rotate-[135deg] drop-shadow-md z-10" strokeWidth={2.5} />
-              <span className="font-semibold tracking-wide">
-                {answerResultUnconfirmed ? "Unconfirmed" : answerBusy ? "Answering..." : "Answer"}
-              </span>
-            </div>
-          </button>
-          
-          <button
-            onClick={() => void declineIncomingCall(call.callId)}
-            disabled={answerBusy || answerResultUnconfirmed || hangupPending || hangupUnconfirmed}
-            aria-busy={hangupPending}
-            className="w-14 h-14 sm:w-16 sm:h-16 rounded-2xl flex items-center justify-center text-white
-                       bg-surface-800/80 hover:bg-danger-600 backdrop-blur-md border border-white/10
-                       transition-all duration-300 hover:border-danger-500 hover:shadow-[0_8px_24px_-8px_rgba(220,38,38,0.4)]
-                       active:scale-95"
-            title={hangupUnconfirmed ? "Decline result unconfirmed; waiting for call state" : "Decline"}
-          >
-            <PhoneOff className="w-6 h-6 sm:w-7 sm:h-7" strokeWidth={2.5} />
-          </button>
-          </div>
-        </div>
-      ) : !isDisconnected ? (
+      {!isDisconnected ? (
         <>
           <div className="active-call-utilities w-full flex justify-center gap-2 mb-3">
             <button

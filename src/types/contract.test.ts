@@ -15,6 +15,7 @@ import popupPlacementsFixture from "../../tests/contract/call_popup_placements.j
 import popupLifecycleStatusesFixture from "../../tests/contract/call_popup_lifecycle_statuses.json";
 import importContactsFixture from "../../tests/contract/import_contacts_result.json";
 import registrationStatusesFixture from "../../tests/contract/registration_statuses.json";
+import sipTransportsFixture from "../../tests/contract/sip_transports.json";
 import declinedFixture from "../../tests/contract/call_record_declined.json";
 import accountFixture from "../../tests/contract/account.json";
 import accountPayloadFixture from "../../tests/contract/account_payload.json";
@@ -42,6 +43,7 @@ import type {
   Account,
   AccountPayload,
   ActiveCall,
+  CallMediaSecurity,
   CallStateEvent,
   AnswerAudioPreferences,
   CallQualityDiagnostics,
@@ -65,6 +67,7 @@ import type {
   OperatorNoteSummary,
   OperatorReminderDueEvent,
   TransferPayload,
+  Transport,
 } from "./index";
 
 const fixtures = {
@@ -90,6 +93,12 @@ function fixture<K extends keyof typeof fixtures>(name: K): (typeof fixtures)[K]
 }
 
 describe("TS ⇔ Rust contract", () => {
+  it("distinguishes the account transport policy from observed call security", () => {
+    const transports: Transport[] = ["udp", "tcp", "udpTcp", "tls"];
+    const mediaSecurity: CallMediaSecurity[] = ["udpRtp", "tcpRtp", "tlsRtp", "tlsSrtp"];
+    expect({ transports, mediaSecurity }).toEqual(sipTransportsFixture);
+  });
+
   it("distinguishes a ringing-only decline from automatic cleanup", () => {
     const triggers: HangupTrigger[] = ["application", "decline"];
     expect(triggers).toEqual(hangupTriggers);

@@ -5,6 +5,7 @@ use crate::models::{DtmfMethod, DtmfPayload};
 use super::parsing::extract_uri_from_contact;
 use super::transaction::generate_branch;
 use super::SipEngine;
+use super::USER_AGENT;
 
 impl SipEngine {
     pub fn send_dtmf(&self, payload: &DtmfPayload) -> Result<(), String> {
@@ -65,7 +66,7 @@ impl SipEngine {
                  Call-ID: {call_id_h}\r\n\
                  CSeq: {cseq} INFO\r\n\
                  Content-Type: application/dtmf-relay\r\n\
-                 User-Agent: Calltrix/0.1.0\r\n\
+                 User-Agent: {USER_AGENT}\r\n\
                  Content-Length: {body_len}\r\n\r\n{body}",
                 user = call.local_user,
                 domain = call.local_domain,

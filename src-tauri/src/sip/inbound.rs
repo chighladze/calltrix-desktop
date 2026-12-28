@@ -30,11 +30,23 @@ fn is_active_context(ctx: &RegistrationContext) -> bool {
 }
 
 fn source_matches_context(ctx: &RegistrationContext, source: SocketAddr) -> bool {
-    is_active_context(ctx)
-        && (ctx.account.transport == crate::models::Transport::Tls) == super::wire::is_tls(source)
+    use crate::models::Transport;
+    if !is_active_context(ctx) {
+        return false;
+    }
+    if ctx.owns_mixed_flow(source) {
+        return true;
+    }
+    let expected = match ctx.account.transport {
+        Transport::Tls => super::wire::is_tls(source),
+        Transport::Tcp => super::wire::is_tcp(source),
+        Transport::Udp => source.is_ipv4(),
+        Transport::UdpTcp => source.is_ipv4() || super::wire::is_tcp(source),
+    };
+    expected
         && ctx
             .server_addr
-            .is_some_and(|server| server.ip() == source.ip())
+            .is_some_and(|server| super::wire::matches_peer(server, source))
 }
 
 fn effective_domain(ctx: &RegistrationContext) -> &str {
@@ -233,6 +245,7 @@ pub(in crate::sip) mod tests {
             via_branch: "z9hG4bK-register".to_string(),
             server_addr: Some(format!("{server_ip}:5060").parse().unwrap()),
             pending_unregister,
+            querying_removal: false,
             unregister_failed: false,
             binding_uncertain: false,
             unregister_confirmation: None,
@@ -240,6 +253,7 @@ pub(in crate::sip) mod tests {
             re_register_generation: 0,
             requested_register_expiry_secs: 300,
             tls_binding_until: None,
+            mixed_tcp: None,
             last_completed_cseq: None,
             last_provisional_cseq: None,
             transaction_notify: std::sync::Arc::new(tokio::sync::Notify::new()),

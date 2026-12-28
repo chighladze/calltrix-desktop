@@ -23,8 +23,8 @@ const lockOnly = new Map([
 
 export function verifyAudit(report, scope, build, runtime, lock) {
   const { version, channel, target } = scope;
-  if (version !== '0.1.0' || channel !== 'alpha' || target !== windows) {
-    throw Error('RustSec allowance requires Windows x64 0.1.0 alpha');
+  if (version !== '0.1.1' || channel !== 'alpha' || target !== windows) {
+    throw Error('RustSec allowance requires Windows x64 0.1.1 alpha');
   }
   const packages = lock.split(/^\[\[package\]\]\r?\n/m).slice(1);
   for (const block of packages) {

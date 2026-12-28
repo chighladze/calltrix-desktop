@@ -18,9 +18,11 @@ real PBX validation remain pending.
 
 ## Decision
 
-Offer exactly three per-account settings. New accounts in the editor
-default to TLS with required SRTP. Explicit alternatives retain TLS with
-plain RTP and UDP with plain RTP. Reject other combinations in Rust.
+The published v0.1.0 editor defaults to TLS with required SRTP.
+The next development build retains both TLS options and starts new
+accounts on UDP with plain RTP. It also offers TCP and size-based
+UDP + TCP with plain RTP. See the [connection rules](../COMPATIBILITY_MATRIX.md#connection-setup).
+Reject other combinations in Rust and preserve existing account selections.
 Never retry a failed connection or call in a weaker mode.
 
 1. Open a TLS connection directly to the configured registrar over IPv4.
@@ -73,7 +75,7 @@ renderer events and diagnostics. No new Tauri permissions are required.
 
 Reuse the existing account transport and SRTP fields. Preserve existing
 account values, custom ports and UDP credential bindings. Bind stored
-credentials separately for each TLS mode. Require re-entry of a stored
+credentials separately for TCP, mixed mode and each TLS mode. Require re-entry of a stored
 password for security changes. Do not turn legacy unsupported settings
 into a weaker mode. Active calls and call-state events gain an optional
 `mediaSecurity` field. Missing evidence cannot produce an encrypted label.

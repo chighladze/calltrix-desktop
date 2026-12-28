@@ -8,9 +8,12 @@ import {
 } from "./productCapabilities";
 
 describe("Windows alpha product capabilities", () => {
-  it("exposes TLS, SRTP and UDP audio-only capabilities", () => {
+  it("exposes supported SIP transports and audio-only capabilities", () => {
     expect(WINDOWS_ALPHA_CAPABILITIES.releasePlatform).toBe("windows");
-    expect(WINDOWS_ALPHA_CAPABILITIES.sipTransports).toEqual(["tls", "udp"]);
+    expect(WINDOWS_ALPHA_CAPABILITIES.sipTransports).toEqual(["udp", "tcp", "udpTcp", "tls"]);
+    expect([...new Set(CONNECTION_PRESETS.map(preset => preset.transport))]).toEqual(
+      WINDOWS_ALPHA_CAPABILITIES.sipTransports,
+    );
     expect(WINDOWS_ALPHA_CAPABILITIES.srtp).toBe(true);
     expect(WINDOWS_ALPHA_CAPABILITIES.videoCalls).toBe(false);
     expect(WINDOWS_ALPHA_CAPABILITIES.conferenceCalls).toBe(false);
@@ -73,7 +76,8 @@ describe("Windows alpha product capabilities", () => {
       expect(applyWindowsAlphaAccountDefaults({ ...account, iceEnabled: true })).toEqual(account);
     }
     for (const [transport, srtp] of [
-      ["tls", "optional"], ["udp", "required"], ["udp", "optional"], ["tcp", "disabled"],
+      ["tls", "optional"], ["udp", "required"], ["udp", "optional"], ["tcp", "required"],
+      ["tcp", "optional"], ["udpTcp", "required"], ["udpTcp", "optional"],
     ] as const) {
       expect(getUnsupportedAccountCapabilityReasons({ ...base, transport, srtp })).toHaveLength(1);
     }

@@ -25,11 +25,11 @@ import {
 import { resolveAccountSettingsNavigation } from "../../utils/accountSettingsNavigation";
 import { accountApi } from "../../utils/api";
 import { getRegistrationStatusAction } from "../../utils/registrationStatusToggle";
-import { isTlsRegistrationError, settingsRegistrationError } from "../../utils/sipRegistration";
+import { isStreamRegistrationError, settingsRegistrationError } from "../../utils/sipRegistration";
 import {
   applyWindowsAlphaAccountDefaults,
   connectionPreset,
-  CONNECTION_PRESETS,
+  SECURE_CONNECTION_PRESET,
   type SipConnectionPreset,
   getUnsupportedAccountCapabilityReasons,
 } from "../../utils/productCapabilities";
@@ -262,7 +262,7 @@ export function AccountSettingsPage() {
       const payload = accountFormToPayload(formData);
       if (editingId) {
         await accountApi.update(editingId, payload);
-        if (isTlsRegistrationError(editStatus) && useAccountStore.getState().getStatus(editingId) === editStatus) {
+        if (isStreamRegistrationError(editStatus) && useAccountStore.getState().getStatus(editingId) === editStatus) {
           updateRegistrationStatus(editingId, "unregistered");
         }
       } else {
@@ -387,7 +387,7 @@ export function AccountSettingsPage() {
           onSubmit={() => void handleSave()}
           onCancel={handleAccountFormBack}
           onUseSupportedSettings={() =>
-            handleConnectionChange(connectionPreset(formData) ?? CONNECTION_PRESETS[0], true)}
+            handleConnectionChange(connectionPreset(formData) ?? SECURE_CONNECTION_PRESET, true)}
         />
         <ConfirmDialog
           isOpen={showDiscardConfirm}

@@ -1,13 +1,13 @@
-import { getAllWebviews, Webview } from "@tauri-apps/api/webview";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { Window as TauriWindow } from "@tauri-apps/api/window";
 import type { CallPopupKind, CallPopupLifecycleStatus } from "../types";
 import { windowApi } from "./api";
+import { getIncomingCallIdForPopupLabel, INCOMING_CALL_POPUP_LABEL_PREFIX } from "./callPopupLabel";
 import { canUseTauriWindowApi } from "./windowPosition";
 
 export const CALL_POPUP_READY_EVENT = "call-popup-ui-ready";
 export const CALL_POPUP_ERROR_EVENT = "call-popup-ui-error";
-export const INCOMING_CALL_POPUP_LABEL_PREFIX = "incoming-call-";
+export { getIncomingCallIdForPopupLabel, INCOMING_CALL_POPUP_LABEL_PREFIX };
 
 const INCOMING_POPUP_CLOSE_RETRY_DELAYS_MS = [0, 100, 250, 500, 1_000, 2_000] as const;
 
@@ -21,15 +21,10 @@ export interface IncomingCallPopupRuntime {
 }
 
 const DEFAULT_INCOMING_CALL_POPUP_RUNTIME: IncomingCallPopupRuntime = {
-  // Main can enumerate WebViews. A child view must never make its parent
-  // a candidate for incoming window placement or closure.
   async getByLabel(label) {
-    const view = await Webview.getByLabel(label);
-    return view?.label === label && view.window.label === label ? view.window : null;
+    return (await windowApi.getIncomingPopupWindows()).find(popup => popup.label === label) ?? null;
   },
-  async getAll() {
-    return (await getAllWebviews()).filter(view => view.window.label === view.label).map(view => view.window);
-  },
+  getAll: () => windowApi.getIncomingPopupWindows(),
   delay: (timeoutMs) => new Promise((resolve) => setTimeout(resolve, timeoutMs)),
 };
 
@@ -47,20 +42,6 @@ export interface CallPopupErrorPayload extends CallPopupReadyPayload {
 const POPUP_ROUTES: Record<CallPopupKind, string> = {
   incomingCall: "#/incoming-call",
 };
-
-export function getIncomingCallIdForPopupLabel(label: string): number | null {
-  if (!label.startsWith(INCOMING_CALL_POPUP_LABEL_PREFIX)) {
-    return null;
-  }
-
-  const rawCallId = label.slice(INCOMING_CALL_POPUP_LABEL_PREFIX.length);
-  if (!/^[1-9]\d{0,9}$/.test(rawCallId)) {
-    return null;
-  }
-
-  const callId = Number(rawCallId);
-  return callId <= 0xffff_ffff ? callId : null;
-}
 
 export async function getOpenIncomingCallPopups(
   runtime: IncomingCallPopupRuntime = DEFAULT_INCOMING_CALL_POPUP_RUNTIME,

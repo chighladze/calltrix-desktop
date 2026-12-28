@@ -1,15 +1,16 @@
-import { getErrorText, settingsRegistrationError } from "./sipRegistration";
+import { getErrorText, MIXED_TCP_ERROR, MIXED_TCP_GUIDANCE, settingsRegistrationError } from "./sipRegistration";
 
 export const SECURE_AUDIO_NEGOTIATION_FAILED =
   "Secure audio could not be negotiated. Check that your PBX supports mandatory SDES-SRTP and G.711.";
 
 export function getFriendlyCallError(error: unknown): string {
   const message = getErrorText(error, "").toLowerCase();
+  if (message === MIXED_TCP_ERROR.toLowerCase()) return MIXED_TCP_GUIDANCE;
 
   if (message.includes("srtp")) {
     return SECURE_AUDIO_NEGOTIATION_FAILED;
   }
-  if (message.includes("tls")) return settingsRegistrationError(message);
+  if (/\b(?:tls|tcp)\b/.test(message)) return settingsRegistrationError(message);
 
   if (message.includes("dial target is too long")) {
     return "Cannot make call: the number is too long (maximum 64 characters).";

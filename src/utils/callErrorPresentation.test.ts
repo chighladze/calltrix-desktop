@@ -8,6 +8,15 @@ it("explains incompatible security without echoing server details or suggesting 
   expect(getFriendlyCallError("TLS connection failed private.invalid")).toBe(
     "TLS connection failed. Check the server, TLS port and network.",
   );
+  expect(getFriendlyCallError("TCP connection failed private.invalid")).toBe(
+    "TCP connection failed. Check the server, TCP port and network.",
+  );
+  expect(getFriendlyCallError("Mixed SIP TCP connection failed")).toBe(
+    "This request needs TCP. Check whether your provider accepts TCP on this port.",
+  );
+  expect(getFriendlyCallError("TCP connection closed private.invalid")).toBe(
+    "TCP connection closed. Reconnect to continue.",
+  );
   expect(getFriendlyCallError("SRTP unavailable private.invalid")).toBe(
     "Secure audio could not be negotiated. Check that your PBX supports mandatory SDES-SRTP and G.711.",
   );

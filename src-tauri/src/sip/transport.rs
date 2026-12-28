@@ -22,7 +22,7 @@ impl SipEngine {
         if let Some(local) = self
             .socket
             .as_ref()
-            .and_then(|socket| socket.local_tls_addr(peer))
+            .and_then(|socket| socket.local_stream_addr(peer))
         {
             (local.ip().to_string(), local.port())
         } else {
@@ -30,9 +30,9 @@ impl SipEngine {
         }
     }
 
-    // A TLS connection is made to the configured service, never a UDP SRV
-    // target. Keep the original server name for certificate verification.
-    pub(super) async fn resolve_tls_peer(&self, host: &str, port: u16) -> Option<SocketAddr> {
+    // A stream connects to the configured service, never a UDP SRV target.
+    // For TLS, keep the original server name for certificate verification.
+    pub(super) async fn resolve_stream_peer(&self, host: &str, port: u16) -> Option<SocketAddr> {
         let settings = self.get_current_settings().unwrap_or_default();
         let lookup = async {
             if settings.nameserver.trim().is_empty() {

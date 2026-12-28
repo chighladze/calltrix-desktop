@@ -33,9 +33,17 @@ To update, back up the whole folder, then replace the application files
 with those from the new portable archive. Keep the existing data/ folder.
 
 Use a trusted test network and avoid sensitive calls, messages and PINs.
-New accounts default to experimental TLS + SRTP on port 5061. Enter the
-server name on the certificate. Windows must trust its issuer and the
-server must support SDES-SRTP. Check the label on the connected call.
-Your provider can access the audio. TLS only leaves audio unencrypted.
-UDP + RTP leaves calls and messages unencrypted. Existing accounts keep
-their settings. Calltrix never switches modes automatically.
+New accounts default to UDP + RTP on port 5060. UDP, TCP and UDP + TCP
+leave calls and messages unencrypted. Mixed mode needs both transports
+on the same server port. Existing accounts keep their settings.
+
+Choose TLS + SRTP on port 5061 if supported. Enter the server name on the
+certificate. Windows must trust its issuer and the server must support
+SDES-SRTP. Your provider can access the audio. TLS only leaves audio
+unencrypted. Calltrix never falls back from TLS to a plain connection.
+Check the security label on the connected call.
+
+Avoid sharing a data folder with v0.1.0. Saving account edits in the older
+version can drop the mixed-mode setting. Reselect UDP + TCP in the newer
+version and re-enter the password if prompted. If the account has stored
+messages, create a separate account to change transports.

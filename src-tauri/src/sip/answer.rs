@@ -36,7 +36,12 @@ impl PendingAnswer {
     }
 
     fn retry_due(&mut self, now: Instant) -> bool {
-        if now < self.next_send || now >= self.deadline {
+        // The 2xx ACK is end-to-end, even across a reliable first hop.
+        // Only non-2xx Timer G retransmissions are UDP-specific.
+        if (self.rejected && super::wire::is_stream(self.destination))
+            || now < self.next_send
+            || now >= self.deadline
+        {
             return false;
         }
         self.interval = (self.interval * 2).min(T2);
@@ -75,10 +80,8 @@ impl SipEngine {
                     continue;
                 };
                 if now < answer.deadline {
-                    if (!answer.rejected || !super::wire::is_tls(answer.destination))
-                        && answer.retry_due(now)
-                    {
-                        // A nonblocking datagram send under the dialog lock
+                    if answer.retry_due(now) {
+                        // A nonblocking send under the dialog lock
                         // cannot race an ACK, BYE or replacement of the cache.
                         if let (Some(socket), Some(packet)) = (
                             &self.socket,
@@ -176,6 +179,43 @@ mod tests {
             assert!(peer.try_recv_from(&mut [0; 2048]).is_err());
             assert!(!engine.calls.read()[&1].confirmed_dialog_termination_sent);
         }
+    }
+
+    #[test]
+    fn reliable_first_hop_suppresses_only_non_success_retransmissions() {
+        let now = Instant::now();
+        for flow in ["[fd43:5443::1]:5060", "[fd43:5458::1]:5061"] {
+            let mut answer = PendingAnswer::new(now, 42, flow.parse().unwrap());
+            answer.rejected = true;
+            assert!(!answer.retry_due(now + T1));
+            answer.rejected = false;
+            assert!(answer.retry_due(now + T1));
+        }
+    }
+
+    #[tokio::test]
+    async fn tcp_answer_waits_for_ack_on_the_same_stream_before_opening_media() {
+        let (engine, _peer) = offline_dialog(CallState::Connected).await;
+        let flow = "[fd43:5443::1]:5060".parse().unwrap();
+        arm(&engine, Instant::now(), flow, 42);
+        {
+            let mut calls = engine.calls.write();
+            let call = calls.get_mut(&1).unwrap();
+            call.remote_addr = Some(flow);
+            let permissions =
+                crate::sip::sdp::local_media_permissions_for_remote_direction("sendrecv").unwrap();
+            call.tls_answer_media = Some(crate::sip::types::TlsAnswerMedia::Initial(permissions));
+        }
+        let udp = request("ACK", "", "");
+        let tcp = udp.replace("SIP/2.0/UDP", "SIP/2.0/TCP");
+        engine.observe_invite_ack(&udp, flow);
+        engine.observe_invite_ack(&tcp, "[fd43:5443::1]:5061".parse().unwrap());
+        engine.observe_invite_ack(&tcp, "[fd43:5443::1:0:1]:5060".parse().unwrap());
+        assert!(engine.calls.read()[&1].pending_answer.is_some());
+        engine.observe_invite_ack(&tcp, flow);
+        let calls = engine.calls.read();
+        assert!(calls[&1].pending_answer.is_none());
+        assert!(calls[&1].tls_answer_media.is_none());
     }
 
     #[test]

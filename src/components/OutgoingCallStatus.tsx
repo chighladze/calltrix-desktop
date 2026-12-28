@@ -1,4 +1,6 @@
 import { PhoneOff, X } from "lucide-react";
+import { useState } from "react";
+import { useIncomingCallActionUpdates } from "../hooks/useIncomingCallActionUpdates";
 import { useCallStore } from "../store/callStore";
 import { cancelOutgoingCall, hangupCall } from "../utils/outgoingCall";
 import { CallEncryptionLabel } from "./AlphaNetworkNotice";
@@ -6,6 +8,23 @@ import { CallEncryptionLabel } from "./AlphaNetworkNotice";
 interface Props {
   showActiveCall: boolean;
   onReturnToCall: () => void;
+}
+
+// The SIP state can arrive before the answering window's action update.
+// Keep a single progress indicator until SIP confirms the outcome.
+export function IncomingAnswerStatus({ callId }: { callId: number }) {
+  const localUnconfirmed = useCallStore(state => state.answerUnconfirmedCallIds.includes(callId));
+  const [remoteUnconfirmed, setRemoteUnconfirmed] = useState(false);
+  useIncomingCallActionUpdates(update => {
+    if (update.callId !== callId || update.action !== "answer") return;
+    if (update.phase !== "pending") setRemoteUnconfirmed(update.phase === "unconfirmed");
+  });
+  const unconfirmed = localUnconfirmed || remoteUnconfirmed;
+  return (
+    <p role="status" aria-busy={!unconfirmed} className={unconfirmed ? "text-xs text-warning-300" : "text-xs text-surface-200"}>
+      {unconfirmed ? "Answer result unconfirmed. Waiting for the current call state." : "Answering incoming call…"}
+    </p>
+  );
 }
 
 // Lives in the app layout: changing pages never loses setup, cancellation,
@@ -57,7 +76,9 @@ export function OutgoingCallStatus({ showActiveCall, onReturnToCall }: Props) {
           </button>
         </div>
       )}
-      {activeCall && (
+      {activeCall?.direction === "incoming" && activeCall.state === "connecting" ? (
+        <IncomingAnswerStatus key={activeCall.callId} callId={activeCall.callId} />
+      ) : activeCall && (
         <div className="flex items-center gap-2 rounded-lg border border-white/10 bg-white/5 px-2.5 py-2">
           <button
             type="button"

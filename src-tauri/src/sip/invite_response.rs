@@ -7,8 +7,8 @@ use crate::models::{CallActionSource, CallDirection, CallEndReason, CallProgress
 use super::auth::compute_digest_auth;
 use super::call_control::ensure_complete_datagram_send;
 use super::parsing::{
-    extract_header, extract_param, extract_sdp_connection, extract_single_header,
-    extract_tag_from_to, extract_uri_from_contact, validated_tag,
+    extract_header, extract_sdp_connection, extract_single_header, extract_tag_from_to,
+    extract_uri_from_contact, validated_tag,
 };
 use super::sdp::{
     answer_direction_is_compatible, build_active_video_mline, build_rejected_video_mline,
@@ -17,12 +17,13 @@ use super::sdp::{
     parse_sdp_video_codec_with_preferences, parse_sdp_video_media_with_preferences,
     sdp_has_active_video_media, should_advertise_telephone_event,
 };
-use super::transaction::generate_branch;
+use super::transaction::{generate_branch, response_branch};
 use super::types::{
     established_call_state, established_state_name, is_late_invite_response_for_disconnected_call,
     LocalInviteOperation, LocalInvitePurpose, SipCall,
 };
 use super::SipEngine;
+use super::USER_AGENT;
 
 #[derive(Clone, PartialEq, Eq)]
 struct InviteResponseKey {
@@ -254,25 +255,14 @@ impl SipEngine {
             warn!("[SIP] Ignoring INVITE response with malformed CSeq");
             return;
         };
-        let Some(response_branch) = extract_single_header(msg, "Via")
-            .filter(|via| {
-                via.split_whitespace().next().is_some_and(|v| {
-                    v.eq_ignore_ascii_case(if super::wire::is_tls(src) {
-                        "SIP/2.0/TLS"
-                    } else {
-                        "SIP/2.0/UDP"
-                    })
-                })
-            })
-            .and_then(|via| extract_param(via, "branch"))
-        else {
+        let Some(response_branch) = response_branch(msg, src) else {
             debug!("[SIP] Dropped INVITE response without a Via branch");
             return;
         };
 
         let response_key = InviteResponseKey {
             cseq: response_invite_cseq,
-            via_branch: response_branch.to_string(),
+            via_branch: response_branch,
         };
         let our_call_id = {
             let calls = self.calls.read();
@@ -1030,6 +1020,8 @@ impl SipEngine {
         let local_user = call.local_user.clone();
         let local_domain = call.local_domain.clone();
         let display = account.display_name.clone();
+        // Mixed transport chooses a flow for the first INVITE. Even when
+        // authentication increases its size, keep credentials on that flow.
         let dest = challenged_destination;
         let operation = call
             .local_invite
@@ -1062,7 +1054,7 @@ impl SipEngine {
              {authorization_header}: {auth_line}\r\n\
              Allow: INVITE, ACK, CANCEL, BYE, MESSAGE, OPTIONS\r\n\
              Content-Type: application/sdp\r\n\
-             User-Agent: Calltrix/0.1.0\r\n\
+             User-Agent: {USER_AGENT}\r\n\
              Content-Length: {sdp_len}\r\n\r\n{sdp}",
             sdp_len = sdp.len(),
         );

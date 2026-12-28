@@ -285,7 +285,7 @@ export function SipAccountForm({
           <Section title="Registrar">
             <div>
               <label htmlFor="account-connection" className="mb-1.5 block text-xs font-medium text-surface-300">
-                Connection security
+                SIP transport and security
               </label>
               <select
                 id="account-connection"

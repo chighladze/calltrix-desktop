@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { RegistrationStatusButton } from "./RegistrationStatusButton";
 import { friendlyRegistrationMessage, HANDOVER_UNCONFIRMED } from "../utils/sipRegistration";
 import { registrationActionError } from "../utils/registrationStatusToggle";
-import { CONNECTION_PRESETS } from "../utils/productCapabilities";
+import { connectionPreset, DEFAULT_CONNECTION_PRESET, SECURE_CONNECTION_PRESET } from "../utils/productCapabilities";
 
 function renderButton(
   props: Partial<Parameters<typeof RegistrationStatusButton>[0]> = {},
@@ -12,7 +12,7 @@ function renderButton(
   return renderToStaticMarkup(
     createElement(RegistrationStatusButton, {
       status: "unregistered",
-      preset: CONNECTION_PRESETS[2],
+      preset: DEFAULT_CONNECTION_PRESET,
       canToggle: true,
       pendingAction: null,
       blockedByOtherAccount: false,
@@ -28,9 +28,15 @@ describe("RegistrationStatusButton", () => {
   it("warns before connecting and retrying without adding a confirmation step", () => {
     for (const markup of [
       renderButton(),
+      renderButton({ preset: connectionPreset({ transport: "tcp", srtp: "disabled" }) }),
+      renderButton({ preset: connectionPreset({ transport: "udpTcp", srtp: "disabled" }) }),
       renderButton({ status: { error: { message: "Timeout" } }, errorMessage: "Timeout" }),
     ]) {
-      expect(markup).toContain(">Unencrypted<br/>Test network only<");
+      expect(markup).toContain("lucide-lock-open");
+      expect(markup).toContain(">Unencrypted<");
+      expect(markup).not.toContain("<br");
+      expect(markup).toContain("peer-focus-visible:block");
+      expect(markup).toContain('title="Use a trusted test network only.');
       expect(markup).toContain("Use a trusted test network only. Calls and messages are unencrypted.");
       expect(markup.match(/<button /g)).toHaveLength(1);
       expect(markup).not.toContain(' disabled=""');
@@ -38,10 +44,10 @@ describe("RegistrationStatusButton", () => {
   });
 
   it("distinguishes TLS signaling alone from an SRTP requirement before connecting", () => {
-    const secure = renderButton({ preset: CONNECTION_PRESETS[0] });
+    const secure = renderButton({ preset: SECURE_CONNECTION_PRESET });
     expect(secure).not.toContain("Unencrypted");
     expect(secure).toContain("trusted server certificate");
-    const tls = renderButton({ preset: CONNECTION_PRESETS[1] });
+    const tls = renderButton({ preset: connectionPreset({ transport: "tls", srtp: "disabled" }) });
     expect(tls).toContain("Plain audio");
     expect(tls).toContain("Audio is unencrypted");
     expect(tls).not.toContain("messages are unencrypted");
@@ -81,9 +87,32 @@ describe("RegistrationStatusButton", () => {
     expect(pending).toContain("Disconnecting");
     expect(pending).toContain('aria-busy="true"');
     const failed = renderButton({ status: "unregisterFailed" });
-    expect(failed).toContain("Unconfirmed");
+    expect(failed).toContain(">Retry<");
+    expect(failed).not.toContain("aria-pressed=");
     expect(failed).toContain('title="Retry going offline"');
     expect(failed).not.toContain(">Offline<");
+    expect(failed).not.toContain(">Online<");
+    expect(failed).not.toContain('disabled=""');
+    expect(failed).toContain("The SIP server did not confirm disconnection. Press to retry going offline.");
+  });
+
+  it("shows a single disconnection hint on hover and keyboard focus, even without a detailed reason", () => {
+    for (const reason of [null, "The SIP server rejected disconnection (SIP 503)."]) {
+      const failed = renderButton({ status: "unregisterFailed", errorMessage: reason });
+      expect(failed).toContain("peer-hover:block");
+      expect(failed).toContain("peer-focus-visible:block");
+      const detail = reason ?? "The SIP server did not confirm disconnection.";
+      expect(failed).toContain(`>${detail} Press to retry going offline.</span>`);
+      expect(failed).not.toContain("Unencrypted");
+    }
+  });
+
+  it("does not repeat retry instructions for a generic command failure", () => {
+    const reason = registrationActionError("go-offline", "private detail");
+    const markup = renderButton({ status: "unregisterFailed", errorMessage: reason, operationError: reason });
+    expect(markup).toContain(`>${reason}</span>`);
+    expect(markup).not.toContain("private detail");
+    expect(markup).not.toContain("retry. Press to retry");
   });
   it("shows the current Offline state and describes the direct action", () => {
     const markup = renderButton();
@@ -111,7 +140,9 @@ describe("RegistrationStatusButton", () => {
       pendingAction: "go-online",
     });
 
-    expect(markup).toContain(">Connecting…<");
+    expect(markup).toContain(">Wait…<");
+    expect(markup).toContain('title="Going online"');
+    expect(markup).toContain("Connecting the SIP account.");
     expect(markup).toContain(" disabled");
     expect(markup).toContain('aria-busy="true"');
     expect(markup).toContain("motion-reduce:animate-none");
@@ -123,7 +154,9 @@ describe("RegistrationStatusButton", () => {
       pendingAction: "go-offline",
     });
 
-    expect(markup).toContain(">Disconnecting…<");
+    expect(markup).toContain(">Wait…<");
+    expect(markup).toContain('title="Going offline"');
+    expect(markup).toContain("Disconnecting the SIP account.");
     expect(markup).toContain('aria-pressed="true"');
     expect(markup).toContain("h-6");
     expect(markup).toContain("w-[60px]");
@@ -149,7 +182,7 @@ describe("RegistrationStatusButton", () => {
   it("exposes a global busy state while another account command finishes", () => {
     const markup = renderButton({ blockedByOtherAccount: true });
 
-    expect(markup).toContain(">Updating…<");
+    expect(markup).toContain(">Wait…<");
     expect(markup).toContain(" disabled");
     expect(markup).toContain('aria-busy="true"');
     expect(markup).toContain(
@@ -170,13 +203,22 @@ describe("RegistrationStatusButton", () => {
   });
 
   it("uses a native disabled state when no account is selected", () => {
-    const markup = renderButton({ canToggle: false });
+    const markup = renderButton({ canToggle: false, preset: undefined });
 
     expect(markup).toContain(">No account<");
     expect(markup).toContain(" disabled");
     expect(markup).toContain(
       'title="Add a SIP account to enable status control"',
     );
+  });
+
+  it("does not tell the operator to add an account when the selected account is disabled", () => {
+    const markup = renderButton({ canToggle: false });
+    expect(markup).toContain(">Disabled<");
+    expect(markup).toContain("Enable this SIP account in Settings");
+    expect(markup).toContain(" disabled");
+    expect(markup).not.toContain("No account");
+    expect(markup).not.toContain("Add a SIP account");
   });
 
   it("includes reduced-motion and tactile press feedback", () => {
