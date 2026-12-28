@@ -362,6 +362,18 @@ describe("popup window position persistence", () => {
     expect(onError).toHaveBeenCalledTimes(1);
   });
 
+  it("never closes a window by label when native creation rejects a duplicate", async () => {
+    const harness = positionedPopupHarness();
+    const onError = vi.fn();
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    await createIncomingPopup(harness.runtime, onError);
+    harness.triggerWindowEvent("tauri://error");
+    harness.runReadinessTimers();
+    await vi.waitFor(() => expect(onError).toHaveBeenCalledOnce());
+    expect(harness.popup.close).not.toHaveBeenCalled();
+    expect(harness.runtime.placeCallPopup).not.toHaveBeenCalled();
+  });
+
   it("closes an unready popup and reports the timeout without showing it", async () => {
     const harness = positionedPopupHarness();
     const onError = vi.fn();

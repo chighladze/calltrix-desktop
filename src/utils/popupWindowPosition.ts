@@ -232,14 +232,15 @@ export async function createPositionedPopup({
     unlistenError = null;
   };
 
-  const fail = (reason: string, destroyedBeforeReady = false) => {
-    if (failed || (revealStarted && !destroyedBeforeReady)) {
+  const fail = (reason: string, nativeFailure?: "destroyed" | "rejected") => {
+    if (failed || (revealStarted && nativeFailure !== "destroyed")) {
       return;
     }
     failed = true;
     cleanupReadiness();
     console.error(`Failed to prepare ${description}: ${reason}`);
-    if (popup) {
+    // On duplicate-label rejection, close() would target the existing call.
+    if (popup && nativeFailure !== "rejected") {
       void popup.close().catch(() => undefined).finally(() => onError?.());
     } else {
       onError?.();
@@ -335,13 +336,13 @@ export async function createPositionedPopup({
   });
 
   popup.once("tauri://error", () => {
-    fail("native WebView creation failed");
+    fail("native WebView creation failed", "rejected");
   }).catch(() => {
     fail("error listener unavailable");
   });
 
   popup.once("tauri://destroyed", () => {
-    if (!presentationComplete) fail("native WebView destroyed before readiness", true);
+    if (!presentationComplete) fail("native WebView destroyed before readiness", "destroyed");
     else cleanupReadiness();
   }).catch(() => undefined);
 
