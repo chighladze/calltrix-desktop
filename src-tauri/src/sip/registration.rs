@@ -550,6 +550,7 @@ fn response_registration_expires_on(
     fallback: u32,
     (host, port, transport): (&str, u16, &str),
 ) -> u32 {
+    let mut implicit_stream_expiry = None;
     let mut rewritten_udp_expiry = None;
     for contact in registration_contacts(msg) {
         let Some(expires) =
@@ -566,7 +567,13 @@ fn response_registration_expires_on(
             .and_then(|v| v.rsplit_once('<'))
             .map_or(address, |(_, uri)| uri);
         if matches_advertised_contact_on(uri, username, host, port, Some(transport)) {
-            return expires;
+            // A missing transport may be a UDP binding at the same endpoint.
+            // Use it for a stream only if the registrar omitted an explicit match.
+            if transport == "udp" || !matches_advertised_contact(uri, username, host, port) {
+                return expires;
+            }
+            implicit_stream_expiry.get_or_insert(expires);
+            continue;
         }
         // Some registrars rewrite the UDP endpoint for NAT. Prefer the
         // advertised Contact and never inherit another transport's lifetime.
@@ -583,7 +590,8 @@ fn response_registration_expires_on(
             rewritten_udp_expiry = Some(expires);
         }
     }
-    rewritten_udp_expiry
+    implicit_stream_expiry
+        .or(rewritten_udp_expiry)
         .or_else(|| {
             extract_single_header(msg, "Expires").and_then(|value| value.parse::<u32>().ok())
         })
@@ -627,7 +635,6 @@ fn unescape_uri_unreserved(value: &str) -> Cow<'_, str> {
     Cow::Owned(result)
 }
 
-#[cfg(test)]
 fn matches_advertised_contact(uri: &str, username: &str, host: &str, port: u16) -> bool {
     matches_advertised_contact_on(uri, username, host, port, None)
 }
@@ -3025,6 +3032,32 @@ Expires: 120\r\nContent-Length: 0\r\n\r\n"
 
         let trailing_data = "SIP/2.0 200 OK\r\nCSeq: 7 REGISTER extra\r\n\r\n";
         assert_eq!(response_cseq(trailing_data, "REGISTER"), None);
+    }
+
+    #[test]
+    fn stream_expiry_prefers_explicit_transport_in_either_contact_order() {
+        let implicit = "<sip:1001@127.0.0.1:5060>;expires=120";
+        for transport in ["tcp", "tls"] {
+            let explicit = format!("<sip:1001@127.0.0.1:5060;transport={transport}>;expires=900");
+            let expiry = |contacts: &str, transport| {
+                let response =
+                    format!("SIP/2.0 200 OK\r\nContact: {contacts}\r\nExpires: 300\r\n\r\n");
+                response_registration_expires_on(
+                    &response,
+                    "1001",
+                    60,
+                    ("127.0.0.1", 5060, transport),
+                )
+            };
+            assert_eq!(expiry(implicit, transport), 120);
+            for contacts in [
+                format!("{implicit}, {explicit}"),
+                format!("{explicit}, {implicit}"),
+            ] {
+                assert_eq!(expiry(&contacts, transport), 900);
+                assert_eq!(expiry(&contacts, "udp"), 120);
+            }
+        }
     }
 
     #[test]
