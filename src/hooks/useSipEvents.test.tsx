@@ -363,6 +363,20 @@ describe("SIP event sound ownership", () => {
     expect(createPositionedPopup).toHaveBeenCalledOnce();
   });
 
+  it("preserves the pending transfer when Windows cannot read the popup handle", async () => {
+    const callId = 1386;
+    await mount([call(callId, "ringing", "incoming")]);
+    vi.mocked(createPositionedPopup).mock.calls[0][0].onReady?.();
+    vi.mocked(recheckIncomingPopupPosition).mockRejectedValue("Unable to read call window handle");
+    deliverAction({ callId, action: "transfer", phase: "pending" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    expect(recheckIncomingPopupPosition).toHaveBeenCalled();
+    expect(publishIncomingCallActionUpdate).not.toHaveBeenCalled();
+    expect(closeIncomingCallPopupReliably).not.toHaveBeenCalled();
+    expect(inlineCallIds()).toEqual([]);
+    expect(createPositionedPopup).toHaveBeenCalledOnce();
+  });
+
   it("discards an old window lookup when the transfer finishes before its result", async () => {
     const callId = 1385;
     await mount([call(callId, "ringing", "incoming")]);

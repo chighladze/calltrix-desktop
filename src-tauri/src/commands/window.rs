@@ -389,7 +389,10 @@ fn place_ready_call_popup(
 #[cfg(windows)]
 fn restore_call_popup(popup: &WebviewWindow) -> Result<(), String> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
-    let hwnd = popup.hwnd().map_err(|_| "Call window is unavailable")?.0;
+    let hwnd = popup
+        .hwnd()
+        .map_err(|_| "Unable to read call window handle")?
+        .0;
     // SAFETY: The handle belongs to this popup and is used synchronously on
     // its owning thread. Tauri's unminimize uses SW_RESTORE, which activates it.
     unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
@@ -421,7 +424,10 @@ fn present_call_popup(popup: &WebviewWindow, visible: bool, focus: bool) -> Resu
     if focus {
         popup.show().map_err(|_| "Unable to show call window")?;
     }
-    let hwnd = popup.hwnd().map_err(|_| "Call window is unavailable")?.0;
+    let hwnd = popup
+        .hwnd()
+        .map_err(|_| "Unable to read call window handle")?
+        .0;
     // SAFETY: Read and update only this live popup on the UI thread. No
     // renderer-supplied handle is accepted or retained across dispatches.
     let style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
