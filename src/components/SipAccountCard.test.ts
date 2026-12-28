@@ -65,15 +65,26 @@ describe("SipAccountCard", () => {
 
   it("shows an explicit empty prefix and remediation without vendor fields", () => {
     const markup = renderCard(
-      { dialingPrefix: "" },
-      ["TCP transport is not supported"],
+      { dialingPrefix: "", transport: "udpTcp", srtp: "required" },
+      ["SRTP requires TLS"],
     );
 
     expect(markup).toContain(">Not set</dd>");
+    expect(markup).toContain(">UDP + TCP</dd>");
     expect(markup).toContain("Settings need attention");
-    expect(markup).toContain("TCP transport is not supported");
+    expect(markup).toContain("SRTP requires TLS");
     expect(markup).toContain("Review settings</button>");
     expect(markup).not.toContain("Operator");
+  });
+
+  it.each(["tcp", "udpTcp"] as const)("keeps %s retry guidance free of server details", transport => {
+    const markup = renderCard({ transport }, [], {
+      error: { message: "TCP connection closed on private.example.invalid" },
+    });
+    expect(markup).toContain("Calls and messages are unencrypted.");
+    expect(markup).toContain("TCP connection closed. Reconnect to continue.");
+    expect(markup).not.toContain("private.example.invalid");
+    expect(markup).toContain("Retry connection</button>");
   });
 
   it("shows safe certificate guidance and retry without echoing server details", () => {

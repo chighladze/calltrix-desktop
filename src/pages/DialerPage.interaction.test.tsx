@@ -87,7 +87,7 @@ describe("compact Dialer workflow", () => {
   it.each([
     ["missing", "unregistered", undefined, "Add or select"],
     ["disabled", "registered", { ...account, enabled: false }, "disabled"],
-    ["unsupported", "registered", { ...account, transport: "tcp" }, "unsupported"],
+    ["unsupported", "registered", { ...account, transport: "tcp", srtp: "required" }, "unsupported"],
     ["offline", "unregistered", account, "offline"],
     ["connecting", "registering", account, "Connecting"],
     ["disconnecting", "unregistering", account, "Disconnecting"],

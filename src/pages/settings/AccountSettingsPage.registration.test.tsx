@@ -65,21 +65,62 @@ describe("registration from account settings", () => {
     expect(accountApi.register).not.toHaveBeenCalled();
   });
 
-  it("saves TLS with mandatory SRTP once by default without testing registration", async () => {
+  it.each([
+    ["udp", "udp", "disabled", 5060],
+    ["tcp", "tcp", "disabled", 5060],
+    ["udpTcp", "udpTcp", "disabled", 5060],
+    ["tls", "tls", "disabled", 5061],
+    ["secure", "tls", "required", 5061],
+  ] as const)("defaults to UDP and saves %s once without connecting", async (id, transport, srtp, port) => {
     vi.stubGlobal("window", new EventTarget());
     await mount();
     act(() => renderer.root.findByProps({ "aria-label": "Add SIP account" }).props.onClick());
-    expect(renderer.root.findByProps({ id: "account-connection" }).props.value).toBe("secure");
-    changeField("label", "Secure");
+    expect(renderer.root.findByProps({ id: "account-connection" }).props.value).toBe("udp");
+    if (id !== "udp") chooseConnection(id);
+    if (id === "udpTcp") {
+      expect(renderer.root.findByProps({ role: "note" }).children.join("")).toContain("1,300 bytes");
+    }
+    changeField("label", "Home");
     changeField("server", "sip.example.invalid");
     changeField("username", "2002");
     const submit = renderer.root.findByType(SipAccountForm).props.onSubmit;
     await act(async () => { submit(); submit(); });
     expect(accountApi.add).toHaveBeenCalledTimes(1);
     expect(accountApi.add).toHaveBeenCalledWith(expect.objectContaining({
-      transport: "tls", srtp: "required", port: 5061,
+      transport, srtp, port,
     }));
     expect(accountApi.register).not.toHaveBeenCalled();
+  });
+
+  it.each(["tcp", "udpTcp"] as const)("preserves saved %s and its custom port when editing", async transport => {
+    vi.stubGlobal("window", new EventTarget());
+    vi.mocked(accountApi.getAll).mockResolvedValueOnce([{ ...account, transport, port: 5150 }]);
+    await mount();
+    act(() => renderer.root.findByProps({ "aria-label": `Edit ${account.label}` }).props.onClick());
+    expect(renderer.root.findByProps({ id: "account-connection" }).props.value).toBe(transport);
+    chooseConnection("udp");
+    expect(renderer.root.findByType(SipAccountForm).props.passwordReentryRequired).toBe(true);
+    chooseConnection(transport);
+    changeField("label", "Updated");
+    await act(async () => renderer.root.findByType(SipAccountForm).props.onSubmit());
+    expect(accountApi.update).toHaveBeenCalledWith(account.id, expect.objectContaining({
+      transport, srtp: "disabled", port: 5150,
+    }));
+  });
+
+  it("never applies the UDP default to unsupported saved security settings", async () => {
+    vi.stubGlobal("window", new EventTarget());
+    vi.mocked(accountApi.getAll).mockResolvedValueOnce([
+      { ...account, transport: "tcp", port: 5060, srtp: "optional" },
+    ]);
+    await mount();
+    act(() => renderer.root.findByProps({ "aria-label": `Edit ${account.label}` }).props.onClick());
+    expect(renderer.root.findByProps({ id: "account-connection" }).props.value).toBe("");
+    act(() => renderer.root.findByType(SipAccountForm).props.onUseSupportedSettings());
+    expect(renderer.root.findByProps({ id: "account-connection" }).props.value).toBe("secure");
+    expect(renderer.root.findByType(SipAccountForm).props.passwordReentryRequired).toBe(true);
+    expect(renderer.root.findByType(SipAccountForm).props.values.port).toBe("5061");
+    expect(accountApi.update).not.toHaveBeenCalled();
   });
 
   it("requires re-entry on SRTP change and leaves a custom TLS port intact", async () => {
@@ -235,6 +276,32 @@ describe("registration from account settings", () => {
     await act(async () => { primary("Retry disconnect").props.onClick(); });
     expect(primary("Connect").props.disabled).toBe(false);
     expect(JSON.stringify(renderer.toJSON())).not.toContain("SIP 503");
+  });
+
+  it("clears the header's TCP error when a Settings retry succeeds", async () => {
+    vi.stubGlobal("window", new EventTarget());
+    const tcp = { ...account, transport: "tcp" as const };
+    vi.mocked(accountApi.getAll).mockResolvedValue([tcp]);
+    vi.mocked(accountApi.register).mockRejectedValueOnce("TCP connection failed").mockResolvedValueOnce(undefined);
+    useAccountStore.setState({ selectedAccountId: tcp.id, accounts: [tcp] });
+    const log = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      await act(async () => {
+        renderer = create(
+          <MemoryRouter>
+            <Routes><Route element={<AppLayout />}><Route index element={<AccountSettingsPage />} /></Route></Routes>
+          </MemoryRouter>
+        );
+      });
+      const header = () => renderer.root.findByProps({ "aria-label": "SIP online status" });
+      await act(async () => { await header().props.onClick(); });
+      expect(header().props.title).toContain("TCP connection failed");
+      await act(async () => { primary("Retry connection").props.onClick(); });
+      act(() => { useAccountStore.getState().applyRegistrationEvent(tcp.id, "registered", ""); });
+      expect(header().props.title).toBe("Go offline");
+    } finally {
+      log.mockRestore();
+    }
   });
 
   it("clears a failed header disconnect after the Settings retry succeeds", async () => {

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { RegistrationStatusButton } from "./RegistrationStatusButton";
 import { friendlyRegistrationMessage, HANDOVER_UNCONFIRMED } from "../utils/sipRegistration";
 import { registrationActionError } from "../utils/registrationStatusToggle";
-import { CONNECTION_PRESETS } from "../utils/productCapabilities";
+import { connectionPreset, DEFAULT_CONNECTION_PRESET, SECURE_CONNECTION_PRESET } from "../utils/productCapabilities";
 
 function renderButton(
   props: Partial<Parameters<typeof RegistrationStatusButton>[0]> = {},
@@ -12,7 +12,7 @@ function renderButton(
   return renderToStaticMarkup(
     createElement(RegistrationStatusButton, {
       status: "unregistered",
-      preset: CONNECTION_PRESETS[2],
+      preset: DEFAULT_CONNECTION_PRESET,
       canToggle: true,
       pendingAction: null,
       blockedByOtherAccount: false,
@@ -28,9 +28,15 @@ describe("RegistrationStatusButton", () => {
   it("warns before connecting and retrying without adding a confirmation step", () => {
     for (const markup of [
       renderButton(),
+      renderButton({ preset: connectionPreset({ transport: "tcp", srtp: "disabled" }) }),
+      renderButton({ preset: connectionPreset({ transport: "udpTcp", srtp: "disabled" }) }),
       renderButton({ status: { error: { message: "Timeout" } }, errorMessage: "Timeout" }),
     ]) {
-      expect(markup).toContain(">Unencrypted<br/>Test network only<");
+      expect(markup).toContain("lucide-lock-open");
+      expect(markup).toContain(">Unencrypted<");
+      expect(markup).not.toContain("<br");
+      expect(markup).toContain("peer-focus-visible:block");
+      expect(markup).toContain('title="Use a trusted test network only.');
       expect(markup).toContain("Use a trusted test network only. Calls and messages are unencrypted.");
       expect(markup.match(/<button /g)).toHaveLength(1);
       expect(markup).not.toContain(' disabled=""');
@@ -38,10 +44,10 @@ describe("RegistrationStatusButton", () => {
   });
 
   it("distinguishes TLS signaling alone from an SRTP requirement before connecting", () => {
-    const secure = renderButton({ preset: CONNECTION_PRESETS[0] });
+    const secure = renderButton({ preset: SECURE_CONNECTION_PRESET });
     expect(secure).not.toContain("Unencrypted");
     expect(secure).toContain("trusted server certificate");
-    const tls = renderButton({ preset: CONNECTION_PRESETS[1] });
+    const tls = renderButton({ preset: connectionPreset({ transport: "tls", srtp: "disabled" }) });
     expect(tls).toContain("Plain audio");
     expect(tls).toContain("Audio is unencrypted");
     expect(tls).not.toContain("messages are unencrypted");

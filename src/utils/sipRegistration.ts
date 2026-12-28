@@ -3,6 +3,8 @@ import { accountApi } from "./api";
 
 export const AUTO_REGISTER_TIMEOUT_MS = 33000;
 export const AUTO_REGISTER_POLL_MS = 400;
+export const MIXED_TCP_ERROR = "Mixed SIP TCP connection failed";
+export const MIXED_TCP_GUIDANCE = "This request needs TCP. Check whether your provider accepts TCP on this port.";
 export const HANDOVER_UNCONFIRMED = "Previous SIP account disconnection was not confirmed. Check its status and try again.";
 
 export type RegistrationStatusKind = "unregistered" | "registering" | "registered" | "unregistering" | "unregisterFailed" | "error";
@@ -79,8 +81,8 @@ export function settingsRegistrationError(error: unknown): string {
   return label && label !== "Reg. failed" ? label : "Could not connect this SIP account. Please try again.";
 }
 
-export function isTlsRegistrationError(status: RegistrationStatus | undefined): boolean {
-  return typeof status === "object" && /\bTLS\b/i.test(status.error.message);
+export function isStreamRegistrationError(status: RegistrationStatus | undefined): boolean {
+  return typeof status === "object" && /\b(?:TLS|TCP)\b/i.test(status.error.message);
 }
 
 export function friendlyRegistrationMessage(raw: string | null): string | null {
@@ -93,6 +95,10 @@ export function friendlyRegistrationMessage(raw: string | null): string | null {
     }
     if (message.includes("closed")) return "TLS connection closed. Reconnect to continue.";
     return "TLS connection failed. Check the server, TLS port and network.";
+  }
+  if (/\btcp\b/.test(message)) {
+    if (message.includes("closed")) return "TCP connection closed. Reconnect to continue.";
+    return "TCP connection failed. Check the server, TCP port and network.";
   }
   if (message === "auth failed" || /403|forbidden|401|unauthorized/.test(message)) return "Auth failed";
   if (/404|not found/.test(message)) return "Server not found";

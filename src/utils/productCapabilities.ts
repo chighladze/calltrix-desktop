@@ -1,21 +1,37 @@
 import type { DtmfMethod, SrtpMode, Transport } from "../types";
 
+const PLAIN_NETWORK_NOTICE = "Use a trusted test network only. Calls and messages are unencrypted.";
+
+export const DEFAULT_CONNECTION_PRESET = {
+  id: "udp", label: "UDP + RTP", detail: "default",
+  transport: "udp", srtp: "disabled", port: "5060",
+  notice: PLAIN_NETWORK_NOTICE,
+} as const;
+
+export const SECURE_CONNECTION_PRESET = {
+  id: "secure", label: "TLS + SRTP", detail: "recommended",
+  transport: "tls", srtp: "required", port: "5061",
+  notice: "Requires a trusted server certificate and SDES-SRTP. Calls fail if the server cannot encrypt audio. Protection extends to your provider.",
+} as const;
+
 export const CONNECTION_PRESETS = [
+  DEFAULT_CONNECTION_PRESET,
   {
-    id: "secure", label: "TLS + SRTP", detail: "recommended",
-    transport: "tls", srtp: "required", port: "5061",
-    notice: "Requires a trusted server certificate and SDES-SRTP. Calls fail if the server cannot encrypt audio. Protection extends to your provider.",
+    id: "tcp", label: "TCP + RTP", detail: "unencrypted",
+    transport: "tcp", srtp: "disabled", port: "5060",
+    notice: PLAIN_NETWORK_NOTICE,
+  },
+  {
+    id: "udpTcp", label: "UDP + TCP", detail: "by request size",
+    transport: "udpTcp", srtp: "disabled", port: "5060",
+    notice: `${PLAIN_NETWORK_NOTICE} Initial SIP requests use UDP unless they exceed 1,300 bytes or registration is already on TCP.`,
   },
   {
     id: "tls", label: "TLS only", detail: "plain audio",
     transport: "tls", srtp: "disabled", port: "5061",
     notice: "TLS protects signaling and messages to the server. Audio is unencrypted. Use a trusted test network only.",
   },
-  {
-    id: "udp", label: "UDP + RTP", detail: "compatibility",
-    transport: "udp", srtp: "disabled", port: "5060",
-    notice: "Use a trusted test network only. Calls and messages are unencrypted.",
-  },
+  SECURE_CONNECTION_PRESET,
 ] as const;
 
 export type SipConnectionPreset = typeof CONNECTION_PRESETS[number];
@@ -28,7 +44,7 @@ export function connectionPreset(account: Pick<SipAccountCapabilityValues, "tran
 
 export const WINDOWS_ALPHA_CAPABILITIES = {
   releasePlatform: "windows",
-  sipTransports: ["tls", "udp"] as const,
+  sipTransports: ["udp", "tcp", "udpTcp", "tls"] as const satisfies readonly Transport[],
   srtp: true,
   ice: false,
   perAccountStun: false,
@@ -80,7 +96,7 @@ export function isWindowsAlphaDtmfMethodSupported(method: DtmfMethod): boolean {
 export function applyWindowsAlphaAccountDefaults<T extends SipAccountCapabilityValues>(
   account: T,
 ): T {
-  const preset = connectionPreset(account) ?? CONNECTION_PRESETS[0];
+  const preset = connectionPreset(account) ?? SECURE_CONNECTION_PRESET;
   return {
     ...account,
     transport: preset.transport,

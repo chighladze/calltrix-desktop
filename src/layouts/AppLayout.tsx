@@ -34,7 +34,6 @@ import { getNotesButtonCopy } from "../utils/notesButtonCopy";
 import { NOTES_WINDOW_STATE_CHANGED_EVENT } from "../utils/notesWindowEvents";
 import {
   getRegistrationStatusAction,
-  registrationActionError,
   toggleRegistrationStatus,
   type RegistrationStatusAction,
 } from "../utils/registrationStatusToggle";
@@ -89,10 +88,6 @@ export function AppLayout() {
   const mainContentRef = useRef<HTMLElement | null>(null);
   const [notesWindowOpen, setNotesWindowOpen] = useState(false);
   const [notesWindowBusy, setNotesWindowBusy] = useState(false);
-  const [connectActionError, setConnectActionError] = useState<{
-    accountId: string;
-    message: string;
-  } | null>(null);
   const statusToggleInFlightRef = useRef(false);
   const notesWindowOpenRef = useRef(false);
   const notesWindowBusyRef = useRef(false);
@@ -231,8 +226,6 @@ export function AppLayout() {
     const action = getRegistrationStatusAction(status);
     if (!action) return;
 
-    setConnectActionError((current) => (current?.accountId === accountId ? null : current));
-
     try {
       await runRegistrationCommand(accountId, action, () => toggleRegistrationStatus({
         accountId,
@@ -246,10 +239,8 @@ export function AppLayout() {
         shouldRemainOnline: (requestedAccountId) =>
           useAccountStore.getState().selectedAccountId === requestedAccountId,
       }));
-    } catch (error) {
-      if (action === "go-online") {
-        setConnectActionError({ accountId, message: registrationActionError(action, error) });
-      }
+    } catch {
+      // Both the header and Settings read the same registration outcome.
       console.error("Failed to update SIP registration status.");
     }
   }
@@ -299,9 +290,7 @@ export function AppLayout() {
         registrationStatus={currentStatus}
         preset={selectedAccount && connectionPreset(selectedAccount)}
         errorMessage={errorMessage}
-        operationError={
-          disconnectFailure ?? (connectActionError?.accountId === selectedAccountId ? connectActionError.message : null)
-        }
+        operationError={disconnectFailure ?? null}
         pendingStatusAction={selectedAccountId ? pendingRegistrationActions.get(selectedAccountId) ?? null : null}
         statusChangeBlocked={
           switchingAccountIds.length > 0 || [...pendingRegistrationActions.keys()].some(id => id !== selectedAccountId)

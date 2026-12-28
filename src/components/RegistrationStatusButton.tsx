@@ -1,5 +1,5 @@
 import { clsx } from "clsx";
-import { CircleAlert, Loader2 } from "lucide-react";
+import { CircleAlert, Loader2, LockOpen } from "lucide-react";
 import { useId } from "react";
 import type { RegistrationStatus } from "../types";
 import type { SipConnectionPreset } from "../utils/productCapabilities";
@@ -183,7 +183,7 @@ export function RegistrationStatusButton({
         aria-busy={presentation.busy}
         title={presentation.title}
         className={clsx(
-          "inline-flex h-6 w-[60px] shrink-0 items-center justify-center gap-1 rounded-lg border px-0.5 text-[9px] font-medium outline-none",
+          "peer inline-flex h-6 w-[60px] shrink-0 items-center justify-center gap-1 rounded-lg border px-0.5 text-[9px] font-medium outline-none",
           "shadow-[inset_0_1px_0_rgba(255,255,255,0.06),0_3px_10px_rgba(0,0,0,0.18)]",
           "transition-[transform,background-color,border-color,box-shadow,color] duration-150 ease-out",
           "focus-visible:ring-2 focus-visible:ring-primary-400/60 focus-visible:ring-offset-1 focus-visible:ring-offset-surface-950",
@@ -220,12 +220,23 @@ export function RegistrationStatusButton({
         <span className="min-w-0 truncate">{presentation.label}</span>
       </button>
       {canConnect && preset?.srtp === "disabled" && (
-        <span
-          aria-hidden="true"
-          className="pointer-events-none absolute left-full ml-1 whitespace-nowrap text-[9px] font-medium leading-tight text-warning-300"
-        >
-          {preset.transport === "tls" ? "Plain audio" : "Unencrypted"}<br />Test network only
-        </span>
+        <>
+          <span
+            aria-hidden="true"
+            data-tauri-drag-region
+            title={preset.notice}
+            className="absolute left-full ml-1 inline-flex items-center gap-0.5 whitespace-nowrap text-[9px] font-medium leading-tight text-warning-300"
+          >
+            <LockOpen size={10} className="pointer-events-none" />
+            {preset.transport === "tls" ? "Plain audio" : "Unencrypted"}
+          </span>
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute left-0 top-full mt-2 hidden w-60 rounded-lg border border-warning-500/25 bg-surface-950 px-3 py-2 text-[11px] leading-snug text-warning-100 shadow-lg peer-focus-visible:block"
+          >
+            {preset.notice}
+          </span>
+        </>
       )}
       <span id={descriptionId} className="sr-only">
         {presentation.description}

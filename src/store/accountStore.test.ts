@@ -93,7 +93,9 @@ describe("selected account transition", () => {
     "TLS certificate verification failed. Check the SIP server name and certificate trust.",
     "TLS connection failed. Check the SIP server, TLS port and network.",
     "TLS connection closed. Reconnect to continue.",
-  ])("keeps TLS failures through offline startup polls until retry: %s", async message => {
+    "TCP connection failed. Check the SIP server, port and network.",
+    "TCP connection closed. Reconnect to continue.",
+  ])("keeps TCP and TLS failures through offline startup polls until retry: %s", async message => {
     const store = useAccountStore.getState();
     store.applyRegistrationEvent("a", "error", message);
     const failure = store.getStatus("a");
