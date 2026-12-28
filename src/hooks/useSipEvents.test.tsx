@@ -300,6 +300,83 @@ describe("SIP event sound ownership", () => {
     expect(publishIncomingCallActionUpdate).toHaveBeenCalledWith({ callId: 701, action: "transfer", phase: "completed" });
   });
 
+  it("verifies the original window before replacing it when several WebView lists are incomplete", async () => {
+    const callId = 1381;
+    await mount([call(callId, "ringing", "incoming")]);
+    const options = vi.mocked(createPositionedPopup).mock.calls[0][0];
+    options.onReady?.();
+    const original = await vi.mocked(createPositionedPopup).mock.results[0].value;
+    await act(async () => { await vi.advanceTimersByTimeAsync(4000); });
+    expect(recheckIncomingPopupPosition).toHaveBeenCalledWith(original);
+    vi.mocked(getOpenIncomingCallPopups).mockResolvedValue(new Map([[callId, popup(callId)]]));
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+    expect(createPositionedPopup).toHaveBeenCalledOnce();
+    expect(closeIncomingCallPopupReliably).not.toHaveBeenCalled();
+    expect(inlineCallIds()).toEqual([]);
+    expect(options.windowOptions.preventOverflow).toBe(true);
+    await emit("sip-call-state", { callId, state: "disconnected" });
+    expect(closeIncomingCallPopupReliably).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a visible ringing window through a burst of invalid display layouts", async () => {
+    const callId = 1382;
+    const existing = popup(callId);
+    vi.mocked(getOpenIncomingCallPopups).mockResolvedValue(new Map([[callId, existing]]));
+    await mount([call(callId, "ringing", "incoming")]);
+    vi.mocked(recheckIncomingPopupPosition).mockResolvedValue(null);
+    for (let n = 0; n < 6; n++) {
+      await emit("tauri://resize", {});
+      await act(async () => { await vi.advanceTimersByTimeAsync(120); });
+    }
+    vi.mocked(recheckIncomingPopupPosition).mockResolvedValue({ x: 30, y: 10 });
+    await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
+    expect(inlineCallIds()).toEqual([]);
+    expect(closeIncomingCallPopupReliably).not.toHaveBeenCalled();
+    expect(createPositionedPopup).not.toHaveBeenCalled();
+  });
+
+  it("recovers a destroyed window even when enumeration fails and ignores unrelated placement errors", async () => {
+    const callId = 1383;
+    await mount([call(callId, "ringing", "incoming")]);
+    vi.mocked(createPositionedPopup).mock.calls[0][0].onReady?.();
+    vi.mocked(getOpenIncomingCallPopups).mockRejectedValue(new Error("Enumeration failed"));
+    vi.mocked(recheckIncomingPopupPosition).mockRejectedValue("Unable to read call window size");
+    await act(async () => { await vi.advanceTimersByTimeAsync(2500); });
+    expect(createPositionedPopup).toHaveBeenCalledOnce();
+    vi.mocked(recheckIncomingPopupPosition).mockRejectedValue("Call window is unavailable");
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
+    expect(createPositionedPopup).toHaveBeenCalledTimes(2);
+    expect(inlineCallIds()).toEqual([]);
+  });
+
+  it("does not fail an ongoing transfer when the list omits its live owner", async () => {
+    const callId = 1384;
+    await mount([call(callId, "ringing", "incoming")]);
+    vi.mocked(createPositionedPopup).mock.calls[0][0].onReady?.();
+    deliverAction({ callId, action: "transfer", phase: "pending" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+    vi.mocked(getOpenIncomingCallPopups).mockResolvedValue(new Map([[callId, popup(callId)]]));
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(publishIncomingCallActionUpdate).not.toHaveBeenCalled();
+    expect(closeIncomingCallPopupReliably).not.toHaveBeenCalled();
+    expect(inlineCallIds()).toEqual([]);
+    expect(createPositionedPopup).toHaveBeenCalledOnce();
+  });
+
+  it("discards an old window lookup when the transfer finishes before its result", async () => {
+    const callId = 1385;
+    await mount([call(callId, "ringing", "incoming")]);
+    vi.mocked(createPositionedPopup).mock.calls[0][0].onReady?.();
+    let reject!: (reason: string) => void;
+    vi.mocked(recheckIncomingPopupPosition).mockReturnValueOnce(new Promise((_, fail) => { reject = fail; }));
+    deliverAction({ callId, action: "transfer", phase: "pending" });
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    deliverAction({ callId, action: "transfer", phase: "completed" });
+    await act(async () => { reject("Call window is unavailable"); });
+    expect(publishIncomingCallActionUpdate).not.toHaveBeenCalled();
+    expect(inlineCallIds()).toEqual([]);
+  });
+
   it("reopens a ringing call popup only after two native checks lose its tracked WebView", async () => {
     await mount([]);
     await emit("sip-incoming-call", {
@@ -311,10 +388,13 @@ describe("SIP event sound ownership", () => {
     // The native window was destroyed without a terminal SIP event. Its JS
     // handle remains in incomingPopups until reconciliation observes absence.
     // Idle startup schedules its first authoritative snapshot after 5 seconds.
+    vi.mocked(recheckIncomingPopupPosition).mockRejectedValue("Call window is unavailable");
     await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
     expect(useCallStore.getState().activeCalls.find(item => item.callId === 801)?.state).toBe("ringing");
     expect(createPositionedPopup).toHaveBeenCalledOnce();
     await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(createPositionedPopup).toHaveBeenCalledOnce();
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
     expect(createPositionedPopup).toHaveBeenCalledTimes(2);
 
     await act(async () => { await vi.advanceTimersByTimeAsync(500); });
@@ -416,12 +496,14 @@ describe("SIP event sound ownership", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(600); });
     expect(recheckIncomingPopupPosition).toHaveBeenCalledWith(existing);
     expect(createPositionedPopup).not.toHaveBeenCalled();
-    vi.mocked(recheckIncomingPopupPosition).mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+    vi.mocked(recheckIncomingPopupPosition).mockResolvedValue(null);
     await emit("tauri://resize", {});
     await act(async () => { await vi.advanceTimersByTimeAsync(100); });
     expect(inlineCallIds()).toEqual([]);
     expect(closeIncomingCallPopupReliably).not.toHaveBeenCalled();
     await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(inlineCallIds()).toEqual([]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
     expect(inlineCallIds()).toEqual([1342]);
     expect(closeIncomingCallPopupReliably).toHaveBeenCalledWith(1342, existing);
   });
@@ -433,7 +515,7 @@ describe("SIP event sound ownership", () => {
     vi.mocked(createPositionedPopup).mock.calls[0][0].onReady?.();
     let finish!: (value: null) => void;
     vi.mocked(recheckIncomingPopupPosition).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }))
-      .mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+      .mockResolvedValue(null);
     await emit("tauri://resize", {});
     await act(async () => { await vi.advanceTimersByTimeAsync(100); });
     deliverAction({ callId: 1343, action: "answer", phase: "pending" });
@@ -451,7 +533,7 @@ describe("SIP event sound ownership", () => {
     deliverAction({ callId: 1343, action: "answer", phase: "failed", message: "Retry" });
     await act(async () => { await vi.advanceTimersByTimeAsync(150); });
     expect(inlineCallIds()).toEqual([]);
-    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
     expect(inlineCallIds()).toEqual([1343]);
     expect(closeIncomingCallPopupReliably).toHaveBeenCalledOnce();
   });
@@ -461,14 +543,16 @@ describe("SIP event sound ownership", () => {
     await mount([call(callId, "ringing", "incoming")]);
     vi.mocked(createPositionedPopup).mock.calls[0][0].onReady?.();
     if (late) {
-      vi.mocked(recheckIncomingPopupPosition).mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+      vi.mocked(recheckIncomingPopupPosition).mockResolvedValue(null);
       await emit("tauri://resize", {});
       await act(async () => { await vi.advanceTimersByTimeAsync(100); });
       expect(inlineCallIds()).toEqual([]);
       await emit("tauri://resize", {});
-      await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
       expect(inlineCallIds()).toEqual([callId]);
     }
+    vi.mocked(recheckIncomingPopupPosition).mockRejectedValue("Call window is unavailable");
+    if (late) invoke.mockRejectedValueOnce("Call window is unavailable");
     deliverAction({ callId, action: "answer", phase: "pending" });
     await emit("sip-call-state", { callId, state: "connecting" });
     await act(async () => { await vi.advanceTimersByTimeAsync(500); });
@@ -486,6 +570,7 @@ describe("SIP event sound ownership", () => {
 
   it.each(["answer", "decline", "transfer"] as const)("recovers an abandoned popup %s even if no setup event arrived", async action => {
     const callId = 1350 + ["answer", "decline", "transfer"].indexOf(action);
+    vi.mocked(recheckIncomingPopupPosition).mockRejectedValue("Call window is unavailable");
     await mount([call(callId, "ringing", "incoming")]);
     vi.mocked(createPositionedPopup).mock.calls[0][0].onReady?.();
     deliverAction({ callId, action, phase: "pending" });
@@ -506,6 +591,7 @@ describe("SIP event sound ownership", () => {
 
   it("recovers a popup Answer that arrived before the first call list after reload", async () => {
     const callId = 1370;
+    invoke.mockRejectedValueOnce("Call window is unavailable");
     let finish!: (calls: ActiveCall[]) => void;
     getActiveCalls.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
     await mount([]);
@@ -579,17 +665,21 @@ describe("SIP event sound ownership", () => {
     expect(recheckIncomingPopupPosition).toHaveBeenCalledOnce();
     expect(inlineCallIds()).toEqual([]);
 
-    vi.mocked(recheckIncomingPopupPosition).mockResolvedValueOnce(null).mockResolvedValueOnce(null);
+    vi.mocked(recheckIncomingPopupPosition).mockResolvedValue(null);
     await emit("tauri://resize", {});
     await act(async () => { await vi.advanceTimersByTimeAsync(100); });
     expect(inlineCallIds()).toEqual([]);
+    await emit("tauri://resize", {});
+    await act(async () => { await vi.advanceTimersByTimeAsync(100); });
+    expect(inlineCallIds()).toEqual([]);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1500); });
     await emit("tauri://resize", {});
     await act(async () => { await vi.advanceTimersByTimeAsync(100); });
     expect(inlineCallIds()).toEqual([1321]);
     expect(closeIncomingCallPopupReliably).toHaveBeenCalledWith(1321, expect.anything());
     await emit("tauri://focus", {});
     await act(async () => { await vi.advanceTimersByTimeAsync(100); });
-    expect(recheckIncomingPopupPosition).toHaveBeenCalledTimes(3);
+    expect(recheckIncomingPopupPosition).toHaveBeenCalledTimes(4);
     await emit("sip-call-state", { callId: 1321, state: "disconnected" });
   });
 
@@ -612,9 +702,10 @@ describe("SIP event sound ownership", () => {
     expect(createPositionedPopup).toHaveBeenCalledTimes(1);
 
     vi.mocked(getOpenIncomingCallPopups).mockResolvedValue(new Map());
+    vi.mocked(recheckIncomingPopupPosition).mockRejectedValue("Call window is unavailable");
     await act(async () => { await vi.advanceTimersByTimeAsync(500); });
     expect(createPositionedPopup).toHaveBeenCalledOnce();
-    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    await act(async () => { await vi.advanceTimersByTimeAsync(600); });
     expect(createPositionedPopup).toHaveBeenCalledTimes(2);
     await emit("sip-call-state", { callId: 902, state: "disconnected" });
   });
