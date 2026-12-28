@@ -8,13 +8,16 @@ Calltrix follows Semantic Versioning.
   maintainer can receive [private security reports](../SECURITY.md).
 - Select a reviewed commit on `main`. Tags use `vX.Y.Z` and must match the
   version in the package, lockfiles and Tauri configuration.
-- For the first alpha, use `v0.1.0` with the **Pre-release** option on GitHub.
+- For the next alpha, use `v0.1.1` with the **Pre-release** option on GitHub.
   Keep it out of the stable download channel. The version alone does not
   identify the release channel.
 
 ## Release checklist
 1. Update the [changelog](../CHANGELOG.md) and draft the release notes. For
-   [v0.1.0](releases/v0.1.0.md), review credential migration, downgrade,
+   [v0.1.1](releases/v0.1.1.md), check the new UDP default, TCP and mixed
+   mode, incoming call windows and the security indicator. Review the
+   [v0.1.0 rollback precautions](releases/v0.1.1.md#upgrading-and-rolling-back),
+   credential migration,
    [recovery file retention](SECURITY_MODEL.md#account-recovery) and vault
    cleanup under [ADR-0004](adr/0004-versioned-keychain-credential-references.md).
    Review [INVITE transaction ownership](adr/0005-call-owned-local-invite-operation.md),
@@ -30,7 +33,9 @@ Calltrix follows Semantic Versioning.
    manifest and copied contents for private data before sharing any candidate.
 3. Verify the [security checks](../.github/workflows/security.yml). Run the
    [release checklist](../.github/workflows/release-checklist.yml) on the same
-   commit. Resolve any failed checks before proceeding.
+   commit. Review the Windows audit policy for this version and rerun the
+   [dependency audit](#windows-x64-alpha-dependency-review) on the candidate.
+   Resolve any failed checks before proceeding.
 4. Inspect the [Windows packages](#windows-packages) for the candidate commit
    and record the [manual checks](COMPATIBILITY_MATRIX.md#manual-evidence-required-per-release).
    Confirm the rights to distribute the icons, sounds, libraries and installer
@@ -51,8 +56,9 @@ On Windows x64, install `cargo-audit` with
 The Security, Release Checklist and Windows packages workflows run this
 check. A skipped job is not evidence of a passing audit.
 
-The [reviewed policy](../scripts/audit-windows.mjs) applies only to
-version `0.1.0`, channel `alpha` and target `x86_64-pc-windows-msvc`.
+For v0.1.1, verify that the [audit policy](../scripts/audit-windows.mjs)
+is scoped to version `0.1.1`, channel `alpha` and target
+`x86_64-pc-windows-msvc`. Recheck all findings for this candidate.
 The channel and target are explicit in `package.json` under
 `calltrixRelease`. Review any change to those fields, the application
 version or the dependency policy before starting another release.
@@ -196,3 +202,8 @@ claim. Withhold either package if its own evidence is missing.
 If a severe regression appears, disable the affected download and warn users
 in the release notes. Keep the original tag intact. Issue a new patch version
 with a new tag and checksums after validation and approval.
+
+For v0.1.1, include the [profile rollback guidance](releases/v0.1.1.md#upgrading-and-rolling-back)
+in any notice. v0.1.0 can discard the mixed-mode setting on save. Remind
+users to keep their original profiles separate and expect password re-entry.
+Changing transport on an account with stored messages requires a new account.

@@ -1,13 +1,14 @@
 # Support
 
-The v0.1.0 alpha targets Windows x64 with Microsoft Edge WebView2.
+The v0.1.1 alpha targets Windows x64 with Microsoft Edge WebView2.
 For testing, use a fresh profile and a compatible test account on a trusted
 network. Specific Windows builds, SIP services and audio devices have yet
 to be verified. macOS and Linux packages are outside this alpha.
 
 ## Start here
 
-- [Windows setup, profile storage and checksum verification](docs/releases/v0.1.0.md)
+- [v0.1.1 Windows setup, checksum verification and rollback](docs/releases/v0.1.1.md)
+- [v0.1.0 Windows setup and limitations](docs/releases/v0.1.0.md)
 - [Call controls and account selection](docs/DIALER_WORKFLOW.md)
 - [Supported SIP and audio settings](docs/COMPATIBILITY_MATRIX.md)
 - [Operator notes](docs/OPERATOR_NOTES.md) and [My Day](docs/MY_DAY.md)
