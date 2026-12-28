@@ -137,6 +137,8 @@ it("uses confirmed poll and push security only for the matching established call
   expect(second().mediaSecurity).toBeUndefined();
   await emit("sip-call-state", { callId: 1532, state: "connected", mediaSecurity: "tlsRtp" });
   expect(second()).toMatchObject({ mediaSecurity: "tlsRtp", isEncrypted: false });
+  await emit("sip-call-state", { callId: 1532, state: "connected", mediaSecurity: "tcpRtp" });
+  expect(second()).toMatchObject({ mediaSecurity: "tcpRtp", isEncrypted: false });
   await emit("sip-call-state", { callId: 1531, state: "onHold" });
   expect(first()).toMatchObject({ mediaSecurity: "tlsSrtp", isEncrypted: true });
 });

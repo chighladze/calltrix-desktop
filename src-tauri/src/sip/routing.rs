@@ -29,8 +29,12 @@ fn due_registration_keep_alive_targets(
             }
 
             context.last_keep_alive_at = now;
-            context.server_addr
+            let auxiliary = context
+                .mixed_tcp
+                .filter(|peer| context.owns_mixed_flow(*peer));
+            Some(context.server_addr.into_iter().chain(auxiliary))
         })
+        .flatten()
         .collect()
 }
 
@@ -237,6 +241,7 @@ mod tests {
             re_register_generation: 1,
             requested_register_expiry_secs: 300,
             tls_binding_until: None,
+            mixed_tcp: None,
             last_completed_cseq: Some(1),
             last_provisional_cseq: None,
             transaction_notify: std::sync::Arc::new(tokio::sync::Notify::new()),
@@ -264,6 +269,26 @@ mod tests {
 
         assert_eq!(targets, vec!["127.0.0.1:5060".parse().unwrap()]);
         assert!(due_registration_keep_alive_targets(&mut registrations, now).is_empty());
+    }
+
+    #[test]
+    fn mixed_keep_alive_includes_only_the_current_auxiliary_connection() {
+        let now = Instant::now();
+        let mut ctx = registration_context("mixed", 5, true, false, now - Duration::from_secs(5));
+        ctx.account.transport = Transport::UdpTcp;
+        let udp = ctx.server_addr.unwrap();
+        let tcp = "[fd43:5443::1:7f00:1]:5060".parse().unwrap();
+        ctx.mixed_tcp = Some(tcp);
+        let mut registrations = HashMap::from([("mixed".to_string(), ctx)]);
+        assert_eq!(
+            due_registration_keep_alive_targets(&mut registrations, now),
+            [udp, tcp]
+        );
+        registrations.get_mut("mixed").unwrap().mixed_tcp = None;
+        assert_eq!(
+            due_registration_keep_alive_targets(&mut registrations, now + Duration::from_secs(5)),
+            [udp]
+        );
     }
 
     #[test]

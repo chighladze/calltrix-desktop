@@ -478,6 +478,12 @@ fn changing_authentication_binding_requires_password_reentry() {
     secured.srtp = crate::models::SrtpMode::Required;
     assert_ne!(tls_binding, accounts::credential_binding(&secured));
     assert!(manager.update_account(&created.id, tls).is_err());
+    for transport in [Transport::Tcp, Transport::UdpTcp] {
+        let mut changed = payload.clone();
+        changed.transport = transport;
+        changed.password = None;
+        assert!(manager.update_account(&created.id, changed).is_err());
+    }
     payload.server = "other.example.com".to_string();
     payload.password = Some(String::new());
     assert_eq!(
@@ -1520,6 +1526,39 @@ fn duplicate_account_ids_cannot_select_or_create_a_shared_legacy_slot() {
 }
 
 #[test]
+fn mixed_accounts_preserve_legacy_readability_and_require_a_matching_credential() {
+    let dir = create_temp_test_dir("calltrix-mixed-profile");
+    let manager = SettingsManager::new(&dir).unwrap();
+    let mut payload = test_account_payload(Some("synthetic"));
+    payload.transport = Transport::UdpTcp;
+    let mixed = manager.add_account(payload).unwrap();
+    let path = manager.accounts_path.clone();
+    drop(manager);
+    let bytes = std::fs::read(&path).unwrap();
+    let legacy: Vec<Account> = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(legacy[0].transport, Transport::Tcp);
+    assert!(legacy[0].password.is_empty());
+    let manager = SettingsManager::new(&dir).unwrap();
+    let restored = manager
+        .account_for_registration(&mixed.id)
+        .unwrap()
+        .unwrap();
+    assert_eq!(restored.transport, Transport::UdpTcp);
+    assert_eq!(restored.password, "synthetic");
+    drop(manager);
+    let mut data: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(data[0]["udpForSmallRequests"], true);
+    data[0]
+        .as_object_mut()
+        .unwrap()
+        .remove("udpForSmallRequests");
+    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    let manager = SettingsManager::new(&dir).unwrap();
+    assert!(manager.account_for_registration(&mixed.id).is_err());
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
 fn protected_profiles_reject_unbound_credentials_and_on_disk_mode_changes() {
     let dir = create_temp_test_dir("calltrix-tls-profile-binding");
     let manager = SettingsManager::new(&dir).unwrap();
@@ -1545,7 +1584,12 @@ fn protected_profiles_reject_unbound_credentials_and_on_disk_mode_changes() {
     let mut data: serde_json::Value =
         serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     data[0]["srtp"] = serde_json::to_value(SrtpMode::Disabled).unwrap();
-    for transport in [Transport::Tls, Transport::Udp] {
+    for transport in [
+        Transport::Tls,
+        Transport::Udp,
+        Transport::Tcp,
+        Transport::UdpTcp,
+    ] {
         data[0]["transport"] = serde_json::to_value(transport).unwrap();
         std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
         let manager = SettingsManager::new(&dir).unwrap();

@@ -10,7 +10,9 @@ use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use tracing::{debug, error, info, warn};
 
-use crate::models::{Account, RegistrationError, RegistrationStatus, RegistrationStatusSimple};
+use crate::models::{
+    Account, RegistrationError, RegistrationStatus, RegistrationStatusSimple, Transport,
+};
 
 use super::auth::compute_digest_auth;
 use super::parsing::{extract_header, extract_param, extract_single_header, header_section};
@@ -38,6 +40,8 @@ pub(super) struct RegistrationContext {
     pub(super) local_tag: String,
     pub(super) via_branch: String,
     pub(super) server_addr: Option<SocketAddr>,
+    /// The one auxiliary flow for large requests from a UDP-bound mixed account.
+    pub(super) mixed_tcp: Option<SocketAddr>,
     pub(super) pending_unregister: bool,
     pub(super) unregister_failed: bool,
     /// A normal REGISTER failed locally but the registrar may still own a binding.
@@ -61,11 +65,18 @@ pub(super) struct RegistrationContext {
 }
 
 impl RegistrationContext {
+    pub(super) fn owns_mixed_flow(&self, peer: SocketAddr) -> bool {
+        self.account.transport == Transport::UdpTcp
+            && super::wire::is_tcp(peer)
+            && self.mixed_tcp == Some(peer)
+            && self.server_addr == Some(super::wire::physical_peer(peer))
+    }
+
     pub(super) fn authorizes_dialog(&self, registration_id: &str, peer: SocketAddr) -> bool {
         self.registered
             && !self.pending_unregister
             && self.call_id_header == registration_id
-            && self.server_addr == Some(peer)
+            && (self.server_addr == Some(peer) || self.owns_mixed_flow(peer))
     }
 }
 
@@ -224,6 +235,17 @@ fn fail_unconfirmed_transaction(
         return None;
     }
     context.binding_uncertain = true;
+    if !context.pending_unregister && context.server_addr.is_some_and(super::wire::is_stream) {
+        // A lost response can hide a successful refresh. Retain the later
+        // expiry even if the stream closes after this timer was cleared.
+        let until =
+            Instant::now() + Duration::from_secs(context.requested_register_expiry_secs.into());
+        context.tls_binding_until = Some(
+            context
+                .tls_binding_until
+                .map_or(until, |old| old.max(until)),
+        );
+    }
     fail_registration_transaction(registrations, transaction)
 }
 
@@ -260,7 +282,7 @@ async fn run_register_client_transaction(
     destination: SocketAddr,
     timers: RegisterClientTransactionTimers,
 ) {
-    let reliable = super::wire::is_tls(destination);
+    let reliable = super::wire::is_stream(destination);
     if reliable {
         zeroize::Zeroize::zeroize(&mut request);
     }
@@ -522,41 +544,49 @@ fn response_cseq(msg: &str, expected_method: &str) -> Option<u32> {
     (method.eq_ignore_ascii_case(expected_method) && parts.next().is_none()).then_some(number)
 }
 
-fn response_registration_expires(msg: &str, username: &str, fallback: u32) -> u32 {
-    response_registration_expires_on(msg, username, fallback, None)
-}
-
 fn response_registration_expires_on(
     msg: &str,
     username: &str,
     fallback: u32,
-    tls: Option<(&str, u16)>,
+    (host, port, transport): (&str, u16, &str),
 ) -> u32 {
-    let target = format!("sip:{}@", username).to_ascii_lowercase();
+    let mut rewritten_udp_expiry = None;
     for contact in registration_contacts(msg) {
-        let matches = if let Some((host, port)) = tls {
-            let address = split_sip_header_value(contact, ';')
-                .first()
-                .copied()
-                .unwrap_or_default();
-            let uri = address
-                .strip_suffix('>')
-                .and_then(|v| v.rsplit_once('<'))
-                .map_or(address, |(_, uri)| uri);
-            matches_advertised_contact_on(uri, username, host, port, true)
-        } else {
-            contact.to_ascii_lowercase().contains(&target)
+        let Some(expires) =
+            extract_param(contact, "expires").and_then(|value| value.parse::<u32>().ok())
+        else {
+            continue;
         };
-        if matches {
-            if let Some(expires) =
-                extract_param(contact, "expires").and_then(|value| value.parse::<u32>().ok())
-            {
-                return expires;
-            }
+        let address = split_sip_header_value(contact, ';')
+            .first()
+            .copied()
+            .unwrap_or_default();
+        let uri = address
+            .strip_suffix('>')
+            .and_then(|v| v.rsplit_once('<'))
+            .map_or(address, |(_, uri)| uri);
+        if matches_advertised_contact_on(uri, username, host, port, Some(transport)) {
+            return expires;
+        }
+        // Some registrars rewrite the UDP endpoint for NAT. Prefer the
+        // advertised Contact and never inherit another transport's lifetime.
+        if transport == "udp"
+            && rewritten_udp_expiry.is_none()
+            && uri.split_once(':').is_some_and(|(scheme, rest)| {
+                scheme.eq_ignore_ascii_case("sip")
+                    && rest
+                        .split_once('@')
+                        .is_some_and(|(user, _)| unescape_uri_unreserved(user) == username)
+            })
+            && extract_param(uri, "transport").is_none_or(|t| t.eq_ignore_ascii_case("udp"))
+        {
+            rewritten_udp_expiry = Some(expires);
         }
     }
-    extract_single_header(msg, "Expires")
-        .and_then(|value| value.parse::<u32>().ok())
+    rewritten_udp_expiry
+        .or_else(|| {
+            extract_single_header(msg, "Expires").and_then(|value| value.parse::<u32>().ok())
+        })
         .unwrap_or(fallback)
 }
 
@@ -599,7 +629,17 @@ fn unescape_uri_unreserved(value: &str) -> Cow<'_, str> {
 
 #[cfg(test)]
 fn matches_advertised_contact(uri: &str, username: &str, host: &str, port: u16) -> bool {
-    matches_advertised_contact_on(uri, username, host, port, false)
+    matches_advertised_contact_on(uri, username, host, port, None)
+}
+
+fn stream_transport(peer: SocketAddr) -> Option<&'static str> {
+    if super::wire::is_tls(peer) {
+        Some("tls")
+    } else if super::wire::is_tcp(peer) {
+        Some("tcp")
+    } else {
+        None
+    }
 }
 
 fn matches_advertised_contact_on(
@@ -607,7 +647,7 @@ fn matches_advertised_contact_on(
     username: &str,
     host: &str,
     port: u16,
-    tls: bool,
+    transport: Option<&str>,
 ) -> bool {
     let Some((scheme, address)) = uri.split_once(':') else {
         return false;
@@ -627,7 +667,7 @@ fn matches_advertised_contact_on(
     else {
         return false;
     };
-    // A registrar can normalize away the TLS parameter. Treat the same
+    // A registrar can normalize away the transport parameter. Treat the same
     // user and endpoint as still bound unless the transport differs.
     let mut seen_transport = false;
     reported_host.eq_ignore_ascii_case(host)
@@ -640,10 +680,9 @@ fn matches_advertised_contact_on(
             if name.eq_ignore_ascii_case("transport") {
                 let duplicate = std::mem::replace(&mut seen_transport, true);
                 return duplicate
-                    || !tls
-                    || !parameter
-                        .split_once('=')
-                        .is_some_and(|(_, value)| value.eq_ignore_ascii_case("tls"));
+                    || !parameter.split_once('=').is_some_and(|(_, value)| {
+                        transport.is_some_and(|expected| value.eq_ignore_ascii_case(expected))
+                    });
             }
             ["user", "ttl", "method", "maddr"]
                 .iter()
@@ -673,7 +712,7 @@ fn unfolded_registration_headers(msg: &str) -> Cow<'_, str> {
 
 #[cfg(test)]
 fn removal_leaves_contact_listed(msg: &str, username: &str, host: &str, port: u16) -> bool {
-    removal_leaves_contact_listed_on(msg, username, host, port, false)
+    removal_leaves_contact_listed_on(msg, username, host, port, None)
 }
 
 fn removal_leaves_contact_listed_on(
@@ -681,7 +720,7 @@ fn removal_leaves_contact_listed_on(
     username: &str,
     host: &str,
     port: u16,
-    tls: bool,
+    transport: Option<&str>,
 ) -> bool {
     let headers = unfolded_registration_headers(msg);
     let global_expiry = extract_single_header(&headers, "Expires");
@@ -693,7 +732,7 @@ fn removal_leaves_contact_listed_on(
             .strip_suffix('>')
             .and_then(|name_addr| name_addr.rsplit_once('<'))
             .map_or(address, |(_, uri)| uri);
-        if !matches_advertised_contact_on(uri, username, host, port, tls) {
+        if !matches_advertised_contact_on(uri, username, host, port, transport) {
             return false;
         }
         let mut expiries = fields.filter_map(|parameter| {
@@ -779,6 +818,67 @@ impl SipEngine {
             .ok_or_else(|| CURRENT_ACCOUNT_NOT_REGISTERED_ERROR.to_string())
     }
 
+    /// Select a flow once per new request. Authentication and all subsequent
+    /// dialog traffic use the chosen destination even when their sizes change.
+    pub(super) async fn initial_request_destination(
+        &self,
+        account: &Account,
+        registration_id: &str,
+        registered: SocketAddr,
+        request_bytes: usize,
+    ) -> Result<SocketAddr, String> {
+        if account.transport != Transport::UdpTcp
+            || !registered.is_ipv4()
+            || !super::wire::uses_tcp_for_size(request_bytes)
+        {
+            return Ok(registered);
+        }
+        let socket = self.socket.as_ref().ok_or("SIP socket not available")?;
+        let current = |ctx: &RegistrationContext| {
+            ctx.server_addr == Some(registered)
+                && ctx.authorizes_dialog(registration_id, registered)
+                && registration_account_matches(&ctx.account, account)
+        };
+        let active_flow = |ctx: &RegistrationContext| {
+            ctx.mixed_tcp.filter(|peer| {
+                ctx.owns_mixed_flow(*peer) && socket.local_stream_addr(*peer).is_some()
+            })
+        };
+        {
+            let registrations = self.registered_accounts.read();
+            let ctx = registrations
+                .get(&account.id)
+                .filter(|ctx| current(ctx))
+                .ok_or(CURRENT_ACCOUNT_NOT_REGISTERED_ERROR)?;
+            if let Some(flow) = active_flow(ctx) {
+                return Ok(flow);
+            }
+        }
+
+        // Only connect to the bound registrar. Never hold a registration
+        // lock over network I/O or attach a socket to a replacement account.
+        let token = socket
+            .connect_tcp(registered)
+            .await
+            .map_err(|_| "Mixed SIP TCP connection failed")?;
+        let selected = self
+            .registered_accounts
+            .write()
+            .get_mut(&account.id)
+            .filter(|ctx| current(ctx))
+            .and_then(|ctx| {
+                active_flow(ctx).or_else(|| {
+                    socket.local_stream_addr(token)?;
+                    ctx.mixed_tcp = Some(token);
+                    Some(token)
+                })
+            });
+        if selected != Some(token) {
+            socket.close_stream(token);
+        }
+        selected.ok_or_else(|| CURRENT_ACCOUNT_NOT_REGISTERED_ERROR.to_string())
+    }
+
     pub async fn register_account(
         &self,
         account: &Account,
@@ -812,9 +912,28 @@ impl SipEngine {
         if shutting_down.load(Ordering::Acquire) || !self.running.load(Ordering::Acquire) {
             return Err("SIP engine has stopped".to_string());
         }
-        let tls = account.transport == crate::models::Transport::Tls;
-        let peer = if tls {
-            self.resolve_tls_peer(&account.server, account.port).await
+        // Pick the REGISTER flow once. Authentication, refreshes and removal
+        // must use the same Contact, even if later requests change size.
+        let cseq = 1u32;
+        let call_id_header = format!("{}@{}", uuid::Uuid::new_v4(), self.local_ip);
+        let local_tag = generate_tag();
+        let via_branch = generate_branch();
+        let request = self.build_register_msg(
+            account,
+            &call_id_header,
+            &local_tag,
+            &via_branch,
+            cseq,
+            account.register_refresh as i32,
+            None,
+        );
+        let tls = account.transport == Transport::Tls;
+        let tcp = account.transport == Transport::Tcp
+            || (account.transport == Transport::UdpTcp
+                && super::wire::uses_tcp_for_size(request.len()));
+        let peer = if tls || tcp {
+            self.resolve_stream_peer(&account.server, account.port)
+                .await
         } else {
             self.resolve_sip_addr(&account.server, account.port)
         }
@@ -832,14 +951,15 @@ impl SipEngine {
                 self.emit_reg_status(&account.id, "error", reason);
                 reason.to_string()
             })?
+        } else if tcp {
+            socket.connect_tcp(peer).await.map_err(|_| {
+                let reason = "TCP connection failed. Check the SIP server, port and network.";
+                self.emit_reg_status(&account.id, "error", reason);
+                reason.to_string()
+            })?
         } else {
             peer
         };
-
-        let cseq = 1u32;
-        let call_id_header = format!("{}@{}", uuid::Uuid::new_v4(), self.local_ip);
-        let local_tag = generate_tag();
-        let via_branch = generate_branch();
 
         {
             let mut registrations = self.registered_accounts.write();
@@ -876,6 +996,7 @@ impl SipEngine {
                     local_tag: local_tag.clone(),
                     via_branch: via_branch.clone(),
                     server_addr: Some(resolved),
+                    mixed_tcp: None,
                     pending_unregister: false,
                     unregister_failed: false,
                     binding_uncertain: false,
@@ -894,15 +1015,6 @@ impl SipEngine {
             );
         }
 
-        let request = self.build_register_msg(
-            account,
-            &call_id_header,
-            &local_tag,
-            &via_branch,
-            cseq,
-            account.register_refresh as i32,
-            None,
-        );
         if let Err(error) = self.send_initial_register_msg(&request, resolved).await {
             let removed_after_cancellation = remove_provisional_registration(
                 &mut self.registered_accounts.write(),
@@ -1303,9 +1415,9 @@ impl SipEngine {
         src: SocketAddr,
     ) {
         let call_id_h = extract_single_header(msg, "Call-ID").unwrap_or_default();
-        let response_branch = extract_header(msg, "Via")
-            .and_then(|via| extract_param(via, "branch"))
-            .unwrap_or_default();
+        let Some(response_branch) = super::transaction::response_branch(msg, src) else {
+            return;
+        };
         let Some(cseq) = response_cseq(msg, "REGISTER") else {
             debug!("[SIP] Dropped malformed REGISTER response");
             return;
@@ -1325,7 +1437,7 @@ impl SipEngine {
                         && !(ctx.pending_unregister && ctx.registration_started_at.is_none())
                         && ctx
                             .server_addr
-                            .is_some_and(|server| server.ip() == src.ip())
+                            .is_some_and(|server| super::wire::matches_peer(server, src))
                 })
                 .map(|(account_id, context)| {
                     if status < 200 {
@@ -1373,7 +1485,7 @@ impl SipEngine {
                         &username,
                         &host,
                         port,
-                        super::wire::is_tls(src),
+                        stream_transport(src),
                     ) {
                         if fail_registration_transaction(
                             &mut self.registered_accounts.write(),
@@ -1421,17 +1533,13 @@ impl SipEngine {
                     debug!("[SIP] Dropped stale REGISTER response after correlation");
                     return;
                 };
-                let expires = if super::wire::is_tls(src) {
-                    let (host, port) = self.signaling_contact(src);
-                    response_registration_expires_on(
-                        msg,
-                        &username,
-                        fallback_expires,
-                        Some((&host, port)),
-                    )
-                } else {
-                    response_registration_expires(msg, &username, fallback_expires)
-                };
+                let (host, port) = self.signaling_contact(src);
+                let expires = response_registration_expires_on(
+                    msg,
+                    &username,
+                    fallback_expires,
+                    (&host, port, stream_transport(src).unwrap_or("udp")),
+                );
                 if !(MIN_REGISTER_EXPIRY_SECS..=MAX_REGISTER_EXPIRY_SECS).contains(&expires) {
                     let mut registrations = self.registered_accounts.write();
                     let failed = if expires == 0 {
@@ -1460,7 +1568,7 @@ impl SipEngine {
                         return;
                     };
                     context.registered = true;
-                    if super::wire::is_tls(src) {
+                    if super::wire::is_stream(src) {
                         context.tls_binding_until =
                             Some(Instant::now() + Duration::from_secs(expires.into()));
                     }
@@ -1729,9 +1837,10 @@ mod tests {
         next_register_retransmit_interval, register_auth_challenge, register_auth_line,
         register_transaction_is_pending, register_transaction_received_provisional,
         remove_provisional_registration, replace_refresh_timer, response_cseq,
-        response_registration_expires, run_re_registration_timer, run_register_client_transaction,
-        RegisterAuthHeader, RegisterClientTransactionTimers, RegisterTransactionKey,
-        RegistrationContext, SipEngine, CURRENT_ACCOUNT_NOT_REGISTERED_ERROR, REGISTER_SEND_ERROR,
+        response_registration_expires_on, run_re_registration_timer,
+        run_register_client_transaction, RegisterAuthHeader, RegisterClientTransactionTimers,
+        RegisterTransactionKey, RegistrationContext, SipEngine,
+        CURRENT_ACCOUNT_NOT_REGISTERED_ERROR, REGISTER_SEND_ERROR,
     };
     use crate::sip::parsing::{extract_header, extract_param};
 
@@ -2219,6 +2328,7 @@ mod tests {
             re_register_generation: 0,
             requested_register_expiry_secs: 300,
             tls_binding_until: None,
+            mixed_tcp: None,
             last_completed_cseq: None,
             last_provisional_cseq: None,
             transaction_notify: Arc::new(tokio::sync::Notify::new()),
@@ -2381,7 +2491,20 @@ Via: SIP/2.0/UDP 127.0.0.1:5060;branch=register-branch\r\n\
 Call-ID: register-call\r\n\
 CSeq: 1 REGISTER\r\nContent-Length: 0\r\n\r\n";
 
-        engine.handle_register_response(response, 100, "127.0.0.1:5090".parse().unwrap());
+        let source = "127.0.0.1:5090".parse().unwrap();
+        for invalid in [
+            response.replace("SIP/2.0/UDP", "SIP/2.0/TCP"),
+            response.replace(
+                "Call-ID:",
+                "Via: SIP/2.0/UDP 127.0.0.1;branch=other\r\nCall-ID:",
+            ),
+        ] {
+            engine.handle_register_response(&invalid, 100, source);
+            assert!(engine.registered_accounts.read()["account-1"]
+                .last_provisional_cseq
+                .is_none());
+        }
+        engine.handle_register_response(response, 100, source);
 
         let registrations = engine.registered_accounts.read();
         let context = registrations.get("account-1").unwrap();
@@ -2826,14 +2949,51 @@ Expires: 120\r\nContent-Length: 0\r\n\r\n"
     }
 
     #[test]
+    fn lost_stream_refresh_response_preserves_possible_extended_binding_after_eof() {
+        for (transport, addr) in [
+            (Transport::Tcp, "[fd43:5443::1]:5060"),
+            (Transport::Tls, "[fd43:5458::1]:5061"),
+        ] {
+            let engine = SipEngine::without_transport_for_test();
+            let mut ctx = provisional_context("refresh", "branch");
+            ctx.registered = true;
+            let peer = addr.parse().unwrap();
+            ctx.server_addr = Some(peer);
+            ctx.account.transport = transport;
+            let now = Instant::now();
+            ctx.tls_binding_until = Some(now + Duration::from_secs(30));
+            let mut other = ctx.account.clone();
+            other.id = "other".into();
+            let transaction = RegisterTransactionKey {
+                account_id: ctx.account.id.clone(),
+                call_id: ctx.call_id_header.clone(),
+                via_branch: ctx.via_branch.clone(),
+                cseq: ctx.cseq,
+            };
+            engine
+                .registered_accounts
+                .write()
+                .insert(ctx.account.id.clone(), ctx);
+            super::fail_unconfirmed_transaction(
+                &mut engine.registered_accounts.write(),
+                &transaction,
+            )
+            .unwrap();
+            engine.tls_connection_closed(peer);
+            assert!(engine.tls_handover_blocked(&other, now + Duration::from_secs(120)));
+            assert!(!engine.tls_handover_blocked(&other, now + Duration::from_secs(310)));
+        }
+    }
+
+    #[test]
     fn tls_expiry_uses_the_current_flow_contact_only() {
         let msg = "SIP/2.0 200 OK\r\nContact: <sip:1001@127.0.0.1:55000;transport=tls>;expires=900, <sip:1001@127.0.0.1:55111;transport=TLS>;expires=120\r\nExpires: 300\r\n\r\n";
         assert_eq!(
-            super::response_registration_expires_on(msg, "1001", 60, Some(("127.0.0.1", 55111))),
+            super::response_registration_expires_on(msg, "1001", 60, ("127.0.0.1", 55111, "tls")),
             120
         );
         assert_eq!(
-            super::response_registration_expires_on(msg, "1001", 60, Some(("127.0.0.1", 55112))),
+            super::response_registration_expires_on(msg, "1001", 60, ("127.0.0.1", 55112, "tls")),
             300
         );
         assert!(super::removal_leaves_contact_listed_on(
@@ -2841,14 +3001,14 @@ Expires: 120\r\nContent-Length: 0\r\n\r\n"
             "1001",
             "127.0.0.1",
             55111,
-            true
+            Some("tls")
         ));
         assert!(!super::removal_leaves_contact_listed_on(
             msg,
             "1001",
             "127.0.0.1",
             55111,
-            false
+            None
         ));
     }
 
@@ -2869,6 +3029,15 @@ Expires: 120\r\nContent-Length: 0\r\n\r\n"
 
     #[test]
     fn matching_contact_expiry_overrides_global_registration_expiry() {
+        let response_registration_expires = |msg: &str, user: &str, fallback| {
+            response_registration_expires_on(msg, user, fallback, ("127.0.0.1", 5060, "udp"))
+        };
+        let mixed = "SIP/2.0 200 OK\r\nContact: <sip:1001@127.0.0.1:5060;transport=tcp>;expires=900, <sip:1001@127.0.0.1:5100>;expires=600, <sip:1001@127.0.0.1:5060>;expires=120\r\nExpires: 300\r\n\r\n";
+        assert_eq!(response_registration_expires(mixed, "1001", 60), 120);
+        assert_eq!(
+            response_registration_expires_on(mixed, "1001", 60, ("127.0.0.1", 5060, "tcp")),
+            900
+        );
         let response = "SIP/2.0 200 OK\r\n\
 Contact: <sip:other@pbx.example>;expires=600, <sip:1001@pbx.example>;expires=120\r\n\
 Expires: 300\r\nContent-Length: 0\r\n\r\n";

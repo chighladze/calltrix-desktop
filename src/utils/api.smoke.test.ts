@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AppSettings, CallPopupLifecycleStatus } from "../types";
+import accountPayload from "../../tests/contract/account_payload.json";
 import completedCallReport from "../../tests/contract/completed_call_report.json";
 import answerAudio from "../../tests/contract/answer_audio_preferences.json";
 import myDayQuery from "../../tests/contract/my_day_query.json";
@@ -142,6 +143,17 @@ describe("SIP smoke scenario: register -> call -> hangup", () => {
     expect(invokeMock.mock.calls).toEqual(statuses.map(status => [
       "report_call_popup_lifecycle", { status },
     ]));
+  });
+
+  it.each(["tcp", "udpTcp"] as const)("passes %s unchanged through account commands", async transport => {
+    const { accountApi } = await import("./api");
+    const payload = { ...accountPayload, transport, srtp: "disabled" } as const;
+    await accountApi.add(payload);
+    await accountApi.update("acc", payload);
+    expect(invokeMock.mock.calls).toEqual([
+      ["add_account", { payload }],
+      ["update_account", { id: "acc", payload }],
+    ]);
   });
 
   it("covers all IPC API wrappers", async () => {

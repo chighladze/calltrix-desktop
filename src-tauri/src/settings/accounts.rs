@@ -65,6 +65,8 @@ pub(super) fn credential_binding(account: &Account) -> String {
     // Keep the existing binding byte-for-byte for legacy UDP accounts.
     let profile = match (&account.transport, &account.srtp) {
         (Transport::Udp, SrtpMode::Disabled) => "v1",
+        (Transport::Tcp, SrtpMode::Disabled) => "v2-tcp-rtp",
+        (Transport::UdpTcp, SrtpMode::Disabled) => "v2-udp-tcp-rtp",
         (Transport::Tls, SrtpMode::Required) => "v2-tls-srtp",
         (Transport::Tls, SrtpMode::Disabled) => "v2-tls-rtp",
         _ => "v2-unsupported",

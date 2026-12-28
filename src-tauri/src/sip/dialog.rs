@@ -43,13 +43,13 @@ fn parse_dialog_request<'a>(
     msg: &'a str,
     expected_method: &str,
 ) -> Result<ParsedDialogRequest<'a>, DialogRequestError> {
-    parse_dialog_request_on(msg, expected_method, false)
+    parse_dialog_request_on(msg, expected_method, "SIP/2.0/UDP")
 }
 
 fn parse_dialog_request_on<'a>(
     msg: &'a str,
     expected_method: &str,
-    tls: bool,
+    expected_via: &str,
 ) -> Result<ParsedDialogRequest<'a>, DialogRequestError> {
     let (headers, body) = msg
         .split_once("\r\n\r\n")
@@ -93,7 +93,12 @@ fn parse_dialog_request_on<'a>(
             .map_err(|_| DialogRequestError::BadRequest)?,
         // A UDP datagram supplies its own boundary. An empty ACK may omit the
         // length, while duplicate (including compact) or malformed fields must fail.
-        None if expected_method == "ACK" && extract_header(msg, "Content-Length").is_none() => 0,
+        None if expected_via == "SIP/2.0/UDP"
+            && expected_method == "ACK"
+            && extract_header(msg, "Content-Length").is_none() =>
+        {
+            0
+        }
         None => return Err(DialogRequestError::BadRequest),
     };
     if content_length != body.len() || content_length != 0 {
@@ -114,7 +119,7 @@ fn parse_dialog_request_on<'a>(
 
     let top_via = extract_header(msg, "Via").ok_or(DialogRequestError::BadRequest)?;
     if top_via.split_whitespace().next().map_or(true, |transport| {
-        !transport.eq_ignore_ascii_case(if tls { "SIP/2.0/TLS" } else { "SIP/2.0/UDP" })
+        !transport.eq_ignore_ascii_case(expected_via)
     }) {
         return Err(DialogRequestError::BadRequest);
     }
@@ -140,7 +145,8 @@ fn parse_dialog_request_on<'a>(
 
 impl SipEngine {
     pub(super) fn observe_invite_ack(&self, msg: &str, src: SocketAddr) {
-        let Ok(request) = parse_dialog_request_on(msg, "ACK", super::wire::is_tls(src)) else {
+        let Ok(request) = parse_dialog_request_on(msg, "ACK", super::wire::via_protocol(src))
+        else {
             return;
         };
         let remote_tag = extract_tag_from_to(request.from);
@@ -154,8 +160,7 @@ impl SipEngine {
                 && call.local_tag == local_tag
                 && call.pending_answer.as_ref().is_some_and(|answer| {
                     answer.cseq == request.cseq
-                        && (answer.destination == src
-                            || (!super::wire::is_tls(src) && answer.destination.ip() == src.ip()))
+                        && super::wire::matches_peer(answer.destination, src)
                         && (!answer.rejected
                             || call.incoming_invite_branch.as_ref() == Some(&request.via_branch))
                 })
@@ -174,7 +179,7 @@ impl SipEngine {
             if answer.bye_requested {
                 call.last_incoming_invite_response = None;
                 self.send_bye_for_confirmed_dialog(call, answer.destination);
-            } else if super::wire::is_tls(answer.destination) {
+            } else if super::wire::is_stream(answer.destination) {
                 call.activate_tls_answer_on_ack();
             }
         }
@@ -184,7 +189,7 @@ impl SipEngine {
         self.is_trusted_signaling_peer(source)
             || self.calls.read().values().any(|call| {
                 call.remote_addr
-                    .is_some_and(|remote| remote.ip() == source.ip())
+                    .is_some_and(|remote| super::wire::matches_peer(remote, source))
             })
     }
 
@@ -193,7 +198,7 @@ impl SipEngine {
         if !self.is_known_dialog_peer(src) {
             return;
         }
-        let parsed = match parse_dialog_request_on(msg, "BYE", super::wire::is_tls(src)) {
+        let parsed = match parse_dialog_request_on(msg, "BYE", super::wire::via_protocol(src)) {
             Ok(parsed) => parsed,
             Err(error) => {
                 let (status, reason) = error.response();
@@ -226,7 +231,7 @@ impl SipEngine {
                     && call.local_tag == to_tag
                     && call
                         .remote_addr
-                        .is_some_and(|remote| remote.ip() == src.ip())
+                        .is_some_and(|remote| super::wire::matches_peer(remote, src))
             }) else {
                 if let Some(response) = build_stateless_response(msg, 481, "Call Does Not Exist") {
                     let _ = socket.try_send_to(response.as_bytes(), src);
@@ -293,7 +298,7 @@ impl SipEngine {
         if !self.is_known_dialog_peer(src) {
             return;
         }
-        let parsed = match parse_dialog_request_on(msg, "CANCEL", super::wire::is_tls(src)) {
+        let parsed = match parse_dialog_request_on(msg, "CANCEL", super::wire::via_protocol(src)) {
             Ok(parsed) => parsed,
             Err(error) => {
                 let (status, reason) = error.response();
@@ -334,7 +339,7 @@ impl SipEngine {
                     && call.remote_tag == from_tag
                     && call
                         .remote_addr
-                        .is_some_and(|remote| remote.ip() == src.ip())
+                        .is_some_and(|remote| super::wire::matches_peer(remote, src))
             }) {
                 None => CancelResult::NoTransaction,
                 Some((call_id, call)) => {
@@ -914,6 +919,24 @@ pub(super) mod tests {
              {body}",
             body.len()
         )
+    }
+
+    #[test]
+    fn stream_dialog_requests_require_their_own_via_and_content_length() {
+        for method in ["ACK", "BYE", "CANCEL"] {
+            let udp = request(method, "", "");
+            for via in ["SIP/2.0/TCP", "SIP/2.0/TLS"] {
+                let packet = udp.replace("SIP/2.0/UDP", via);
+                assert!(parse_dialog_request_on(&packet, method, via).is_ok());
+                assert!(parse_dialog_request_on(&udp, method, via).is_err());
+                assert!(parse_dialog_request_on(
+                    &packet.replace("Content-Length: 0\r\n", ""),
+                    method,
+                    via
+                )
+                .is_err());
+            }
+        }
     }
 
     #[test]

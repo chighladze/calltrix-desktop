@@ -1,4 +1,4 @@
-export type Transport = "udp" | "tcp" | "tls";
+export type Transport = "udp" | "tcp" | "udpTcp" | "tls";
 export type SrtpMode = "disabled" | "optional" | "required";
 export type RegistrationStatus =
   | "unregistered"
@@ -59,7 +59,7 @@ export interface AccountPayload {
   enabled: boolean;
 }
 export type CallDirection = "outgoing" | "incoming";
-export type CallMediaSecurity = "tlsSrtp" | "tlsRtp" | "udpRtp";
+export type CallMediaSecurity = "udpRtp" | "tcpRtp" | "tlsRtp" | "tlsSrtp";
 
 export interface CallStateEvent {
   callId: number;

@@ -237,7 +237,8 @@ function handleCallStateChange(
   const { mediaSecurity, mediaError, ...video } = media;
   const secureAudioFailed = state === "disconnected" && mediaError === "secureAudioNegotiationFailed";
   const confirmed = (state === "connected" || state === "onHold") &&
-    (mediaSecurity === "tlsSrtp" || mediaSecurity === "tlsRtp" || mediaSecurity === "udpRtp")
+    (mediaSecurity === "tlsSrtp" || mediaSecurity === "tlsRtp" ||
+      mediaSecurity === "tcpRtp" || mediaSecurity === "udpRtp")
     ? mediaSecurity : undefined;
   // Capture evidence before presentation dedupe. Only a returned callId binds
   // these observations to a local outgoing attempt.

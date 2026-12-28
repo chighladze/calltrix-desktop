@@ -4,7 +4,7 @@ use super::prelude::*;
 use crate::models;
 use crate::sip::validation::{normalize_dial_target, validate_message_content};
 
-fn dispatch_message(
+async fn dispatch_message(
     state: &AppState,
     account: &Account,
     id: String,
@@ -13,10 +13,11 @@ fn dispatch_message(
 ) -> Result<String, String> {
     let result = state
         .sip
-        .send_message_with_id(remote_number, content, account, id.clone());
+        .send_message_with_id(remote_number, content, account, id.clone())
+        .await;
     let status = if result.is_ok() { "sent" } else { "failed" };
     if state.db.update_message_status(&id, status).is_err() {
-        // The datagram may have been accepted. Do not suggest a blind retry.
+        // The message may have been accepted. Do not suggest a blind retry.
         tracing::warn!("[APP] Unable to persist outgoing message status");
     }
     result
@@ -58,6 +59,7 @@ pub(crate) async fn send_message(
         &outgoing.remote_number,
         &outgoing.content,
     )
+    .await
 }
 
 #[tauri::command]
@@ -129,7 +131,7 @@ pub(crate) async fn retry_message(
     {
         return Err("This message can no longer be retried. Refresh the conversation.".to_string());
     }
-    dispatch_message(&state, &account, message_id, &remote_number, &content)
+    dispatch_message(&state, &account, message_id, &remote_number, &content).await
 }
 
 #[tauri::command]

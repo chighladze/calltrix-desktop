@@ -34,7 +34,7 @@ describe("ActiveCallView dialing controls", () => {
     "uses negotiated media while %s even with a stale encryption flag",
     (state) => {
       for (const [mediaSecurity, label] of [
-        ["udpRtp", "Unencrypted"], ["tlsRtp", "Audio unencrypted"],
+        ["udpRtp", "Unencrypted"], ["tcpRtp", "Unencrypted"], ["tlsRtp", "Audio unencrypted"],
         ["tlsSrtp", "TLS + SRTP"], [undefined, "Security unknown"],
       ] as const) {
         const call = { ...callInState(state), mediaSecurity, isEncrypted: mediaSecurity !== "tlsSrtp" };

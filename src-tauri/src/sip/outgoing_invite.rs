@@ -1,4 +1,4 @@
-//! Initial INVITE client transaction on the existing UDP receive loop.
+//! Initial INVITE client transaction on the SIP receive loop.
 //! A challenge creates a new transaction but never extends call setup.
 
 use std::io;
@@ -39,7 +39,7 @@ impl LocalInviteOperation {
             socket.try_send_to(packet.as_bytes(), self.attempt.identity.destination),
             packet.len(),
         );
-        if super::wire::is_tls(self.attempt.identity.destination) {
+        if super::wire::is_stream(self.attempt.identity.destination) {
             zeroize::Zeroize::zeroize(&mut packet);
         }
         sent?;
@@ -63,7 +63,7 @@ impl LocalInviteOperation {
         if now >= tx.deadline {
             return Some(CallEndReason::SignalingTimeout);
         }
-        if super::wire::is_tls(self.attempt.identity.destination) || now < tx.next_send {
+        if super::wire::is_stream(self.attempt.identity.destination) || now < tx.next_send {
             return None;
         }
         let Some(socket) = socket else {
@@ -138,6 +138,68 @@ mod tests {
             peer.try_recv_from(&mut [0; 4096]).unwrap_err().kind(),
             io::ErrorKind::WouldBlock
         );
+    }
+
+    #[tokio::test]
+    async fn mixed_tcp_setup_keeps_timer_b_and_authentication_on_the_original_stream() {
+        let (engine, _peer) = engine(true).await;
+        let (listener, udp) = crate::sip::wire::tests::tls_peer_with_udp_probe()
+            .await
+            .unwrap();
+        let server = listener.local_addr().unwrap();
+        let socket = engine.socket.as_deref().unwrap();
+        let flow = socket.connect_tcp(server).await.unwrap();
+        let (_connected, _) = listener.accept().await.unwrap();
+        let replacement = socket.connect_tcp(server).await.unwrap();
+        let (_other, _) = listener.accept().await.unwrap();
+        let mut context =
+            inbound::tests::context("local", "example.invalid", "127.0.0.1", true, false);
+        context.account.transport = crate::models::Transport::UdpTcp;
+        context.server_addr = Some(server);
+        context.mixed_tcp = Some(flow);
+        engine
+            .registered_accounts
+            .write()
+            .insert("test".into(), context);
+        let now = Instant::now();
+        {
+            let mut calls = engine.calls.write();
+            let call = calls.get_mut(&1).unwrap();
+            call.remote_addr = Some(flow);
+            let operation = call.local_invite.as_mut().unwrap();
+            operation.attempt.identity.destination = flow;
+            operation.send_initial(socket, REQUEST.into(), now).unwrap();
+            assert!(operation.calling.as_ref().unwrap().packet.is_empty());
+            assert_eq!(operation.service_initial_invite(None, now + T1), None);
+            assert_eq!(
+                operation
+                    .clone()
+                    .service_initial_invite(None, now + TIMER_B),
+                Some(CallEndReason::SignalingTimeout)
+            );
+        }
+        let trying = invite_response(100);
+        let tcp = trying.replace("SIP/2.0/UDP", "SIP/2.0/TCP");
+        engine.handle_invite_response(&trying, 100, server);
+        engine.handle_invite_response(&trying, 100, flow);
+        engine.handle_invite_response(&tcp, 100, replacement);
+        assert!(calling(&engine));
+        engine.handle_invite_response(&tcp, 100, flow);
+        assert!(!calling(&engine));
+        let unauthorized = invite_response(401).replace("Content-Length: 0",
+            "WWW-Authenticate: Digest realm=\"example.invalid\", nonce=\"synthetic\"\r\nContent-Length: 0");
+        let challenge = unauthorized.replace("SIP/2.0/UDP", "SIP/2.0/TCP");
+        engine.handle_invite_response(&unauthorized, 401, server);
+        engine.handle_invite_response(&challenge, 401, replacement);
+        assert_eq!(engine.calls.read()[&1].local_cseq, 10);
+        engine.handle_invite_response(&challenge, 401, flow);
+        let calls = engine.calls.read();
+        let retry = calls[&1].local_invite.as_ref().unwrap();
+        assert_eq!(retry.attempt.identity.cseq, 11);
+        assert_eq!(retry.attempt.identity.destination, flow);
+        assert!(retry.calling.as_ref().unwrap().packet.is_empty());
+        no_packet(&udp);
+        socket.shutdown();
     }
 
     #[tokio::test]

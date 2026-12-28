@@ -6,19 +6,65 @@ use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 use crate::error::{AppError, AppResult};
-use crate::models::{Account, AppSettings, StartupRecoveryNotice};
+use crate::models::{Account, AppSettings, StartupRecoveryNotice, Transport};
 
 pub(super) const ACCOUNT_STORAGE_MAX_BYTES: u64 = 1024 * 1024;
 pub(super) const SETTINGS_STORAGE_MAX_BYTES: u64 = 256 * 1024;
 const SETTINGS_QUARANTINE_RETENTION: usize = 3;
 
 #[derive(Clone, Deserialize, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(try_from = "AccountRecord", into = "AccountRecord")]
 pub(super) struct StoredAccount {
-    #[serde(flatten)]
     pub(super) account: Account,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) credential_ref: Option<String>,
+}
+
+// v0.1.0 can parse TCP but refuses to register it. An unknown transport
+// would cause it to quarantine the entire file, including unrelated accounts.
+// Only the storage format uses this flag. Restore the typed mode before
+// credential binding, validation and IPC.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AccountRecord {
+    #[serde(flatten)]
+    account: Account,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    credential_ref: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    udp_for_small_requests: bool,
+}
+
+impl From<StoredAccount> for AccountRecord {
+    fn from(stored: StoredAccount) -> Self {
+        let mut account = stored.account;
+        let udp_for_small_requests = account.transport == Transport::UdpTcp;
+        if udp_for_small_requests {
+            account.transport = Transport::Tcp;
+        }
+        Self {
+            account,
+            credential_ref: stored.credential_ref,
+            udp_for_small_requests,
+        }
+    }
+}
+
+impl TryFrom<AccountRecord> for StoredAccount {
+    type Error = &'static str;
+
+    fn try_from(record: AccountRecord) -> Result<Self, Self::Error> {
+        let mut account = record.account;
+        if record.udp_for_small_requests {
+            if account.transport != Transport::Tcp {
+                return Err("Invalid mixed SIP transport");
+            }
+            account.transport = Transport::UdpTcp;
+        }
+        Ok(Self {
+            account,
+            credential_ref: record.credential_ref,
+        })
+    }
 }
 
 pub(super) fn startup_recovery_notice(

@@ -10,7 +10,7 @@ use tokio::time::timeout;
 use zeroize::Zeroizing;
 
 use super::super::parsing::extract_header;
-use super::Packet;
+use super::{Packet, StreamKind};
 
 const MAX_PACKET: usize = 32 * 1024;
 
@@ -26,10 +26,10 @@ pub(super) fn matches_via(bytes: &[u8], transport: &str) -> bool {
         .is_some_and(|protocol| protocol.eq_ignore_ascii_case(transport))
 }
 
-// Both signaling transports share the same application builders. A TLS
-// header or SDES key on a UDP route is a local routing error, never a hint
+// The signaling transports share the same application builders. A TLS
+// header or SDES key on a cleartext route is a local routing error, never a hint
 // to fall back to a less secure transport.
-pub(super) fn check_udp(bytes: &[u8]) -> io::Result<()> {
+fn check_cleartext(bytes: &[u8]) -> io::Result<()> {
     if matches_via(bytes, "SIP/2.0/TLS")
         || bytes.split(|b| *b == b'\n').any(|line| {
             line.trim_ascii_start()
@@ -40,6 +40,13 @@ pub(super) fn check_udp(bytes: &[u8]) -> io::Result<()> {
         return Err(io::ErrorKind::PermissionDenied.into());
     }
     Ok(())
+}
+
+pub(super) fn check_udp(bytes: &[u8]) -> io::Result<()> {
+    if matches_via(bytes, "SIP/2.0/TCP") {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    check_cleartext(bytes)
 }
 
 fn content_length(headers: &str) -> io::Result<usize> {
@@ -122,13 +129,26 @@ async fn read_packet<R: AsyncBufRead + Unpin>(reader: &mut R) -> io::Result<Pack
 
 // Preserve foreign Via values, routing headers, signed request URI, redirect
 // target and body. Only locally generated sent-by and Contact are changed.
-pub(super) fn tls_packet(bytes: &[u8], local: SocketAddr, udp_port: u16) -> io::Result<Packet> {
+pub(super) fn stream_packet(
+    bytes: &[u8],
+    local: SocketAddr,
+    udp_port: u16,
+    kind: StreamKind,
+) -> io::Result<Packet> {
     if bytes == b"\r\n\r\n" || bytes == b"\r\n" {
         return Ok(Zeroizing::new(bytes.to_vec()));
     }
     if bytes.len() > MAX_PACKET {
         return Err(malformed());
     }
+    let protocol = kind.via();
+    let transport = match kind {
+        StreamKind::Tls => ";transport=tls",
+        StreamKind::Tcp => {
+            check_cleartext(bytes)?;
+            ";transport=tcp"
+        }
+    };
     let msg = std::str::from_utf8(bytes).map_err(|_| malformed())?;
     let (headers, body) = msg.split_once("\r\n\r\n").ok_or_else(malformed)?;
     if content_length(headers)? != body.len() {
@@ -143,7 +163,7 @@ pub(super) fn tls_packet(bytes: &[u8], local: SocketAddr, udp_port: u16) -> io::
         if let Some(via) = line.strip_prefix("Via: SIP/2.0/UDP ").filter(|_| local_via) {
             local_via = false;
             let (_, parameters) = via.split_once(';').ok_or_else(malformed)?;
-            output.extend_from_slice(format!("Via: SIP/2.0/TLS {local};{parameters}").as_bytes());
+            output.extend_from_slice(format!("Via: {protocol} {local};{parameters}").as_bytes());
         } else if let Some(contact) = line
             .strip_prefix("Contact: <sip:")
             .filter(|_| update_contact)
@@ -151,15 +171,14 @@ pub(super) fn tls_packet(bytes: &[u8], local: SocketAddr, udp_port: u16) -> io::
             let (user, endpoint) = contact.rsplit_once('@').ok_or_else(malformed)?;
             let address = endpoint
                 .strip_suffix('>')
-                .map(|text| text.strip_suffix(";transport=tls").unwrap_or(text))
+                .map(|text| text.strip_suffix(transport).unwrap_or(text))
                 .and_then(|text| text.parse::<SocketAddr>().ok())
                 .ok_or_else(malformed)?;
             if !address.is_ipv4() || (address != local && address.port() != udp_port) {
                 return Err(malformed());
             }
-            output.extend_from_slice(
-                format!("Contact: <sip:{user}@{local};transport=tls>").as_bytes(),
-            );
+            output
+                .extend_from_slice(format!("Contact: <sip:{user}@{local}{transport}>").as_bytes());
         } else {
             output.extend_from_slice(line.as_bytes());
         }
@@ -167,7 +186,7 @@ pub(super) fn tls_packet(bytes: &[u8], local: SocketAddr, udp_port: u16) -> io::
     }
     output.extend_from_slice(b"\r\n");
     output.extend_from_slice(body.as_bytes());
-    if output.len() > MAX_PACKET || !matches_via(&output, "SIP/2.0/TLS") {
+    if output.len() > MAX_PACKET || !matches_via(&output, protocol) {
         return Err(malformed());
     }
     Ok(output)

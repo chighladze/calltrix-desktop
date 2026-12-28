@@ -1,0 +1,4 @@
+{
+  "transports": ["udp", "tcp", "udpTcp", "tls"],
+  "mediaSecurity": ["udpRtp", "tcpRtp", "tlsRtp", "tlsSrtp"]
+}

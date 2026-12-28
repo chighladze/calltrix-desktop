@@ -29,10 +29,12 @@ fn validate_account_capability_values(
 ) -> Result<(), String> {
     if !matches!(
         (transport, srtp),
-        (Transport::Udp, SrtpMode::Disabled)
-            | (Transport::Tls, SrtpMode::Disabled | SrtpMode::Required)
+        (
+            Transport::Udp | Transport::Tcp | Transport::UdpTcp,
+            SrtpMode::Disabled
+        ) | (Transport::Tls, SrtpMode::Disabled | SrtpMode::Required)
     ) {
-        return Err("Choose TLS with required SRTP, TLS with RTP or UDP with RTP".to_string());
+        return Err("SRTP requires TLS and must be required or disabled".to_string());
     }
     if !proxy.trim().is_empty() {
         return Err("Outbound SIP proxy is not available in the Windows alpha".to_string());
@@ -162,14 +164,20 @@ mod tests {
 
     #[test]
     fn only_explicit_security_profiles_are_supported() {
-        for transport in [Transport::Tcp, Transport::Tls, Transport::Udp] {
+        for transport in [
+            Transport::Tcp,
+            Transport::UdpTcp,
+            Transport::Tls,
+            Transport::Udp,
+        ] {
             for mode in [SrtpMode::Disabled, SrtpMode::Required, SrtpMode::Optional] {
                 let mut payload = supported_payload();
                 payload.transport = transport.clone();
                 payload.srtp = mode;
                 let allowed = match transport {
-                    Transport::Tcp => false,
-                    Transport::Udp => payload.srtp == SrtpMode::Disabled,
+                    Transport::Udp | Transport::Tcp | Transport::UdpTcp => {
+                        payload.srtp == SrtpMode::Disabled
+                    }
                     Transport::Tls => payload.srtp != SrtpMode::Optional,
                 };
                 assert_eq!(

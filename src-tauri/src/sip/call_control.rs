@@ -100,7 +100,7 @@ impl SipCall {
     /// pending_answer. A duplicate or late ACK must never reopen media.
     pub(super) fn activate_tls_answer_on_ack(&mut self) {
         if self.pending_answer.is_some()
-            || !self.remote_addr.is_some_and(super::wire::is_tls)
+            || !self.remote_addr.is_some_and(super::wire::is_stream)
             || !matches!(self.state, CallState::Connected | CallState::OnHold)
         {
             return;
@@ -330,24 +330,22 @@ impl SipEngine {
         let video_mline_sdp = video_mline.as_ref().map(|(mline, _)| mline.clone());
         let early_video_session = video_mline.and_then(|(_, session)| session);
 
-        let sdp = build_sdp_ex(
-            &audio_security,
-            &ip,
-            rtp_port,
-            &offered_codecs,
-            "sendrecv",
-            sdp_session_id,
-            sdp_session_ver,
-            should_advertise_telephone_event(settings),
-            video_mline_sdp.as_deref(),
-        );
-        let sdp = sdp.as_str();
+        let build_invite = |ip: &str, port: u16| {
+            let sdp = build_sdp_ex(
+                &audio_security,
+                ip,
+                rtp_port,
+                &offered_codecs,
+                "sendrecv",
+                sdp_session_id,
+                sdp_session_ver,
+                should_advertise_telephone_event(settings),
+                video_mline_sdp.as_deref(),
+            );
+            let sdp = sdp.as_str();
 
-        info!("[SIP] Preparing INVITE to {}", mask_phone(&dialed_number));
-        debug!("[SIP] SDP prepared ({} bytes)", sdp.len());
-
-        let mut invite = format!(
-            "INVITE {remote_uri} SIP/2.0\r\n\
+            format!(
+                "INVITE {remote_uri} SIP/2.0\r\n\
              Via: SIP/2.0/UDP {ip}:{port};branch={branch}{rport}\r\n\
              Max-Forwards: 70\r\n\
              From: \"{display}\" <sip:{user}@{domain}>;tag={local_tag}\r\n\
@@ -359,12 +357,24 @@ impl SipEngine {
              Content-Type: application/sdp\r\n\
              User-Agent: Calltrix/0.1.0\r\n\
              Content-Length: {sdp_len}\r\n\r\n{sdp}",
-            display = account.display_name,
-            user = account.username,
-            sdp_len = sdp.len(),
-            rport = self.via_rport_param(),
-        );
+                display = account.display_name,
+                user = account.username,
+                sdp_len = sdp.len(),
+                rport = self.via_rport_param(),
+            )
+        };
 
+        let mut invite = build_invite(&ip, port);
+        let registered = resolved;
+        let resolved = self
+            .initial_request_destination(account, &registration_id, registered, invite.len())
+            .await?;
+        if resolved != registered {
+            // On a multihomed host the selected stream may use another
+            // interface. Advertise it in SDP from the very first offer.
+            let (stream_ip, stream_port) = self.signaling_contact(resolved);
+            invite = build_invite(&stream_ip, stream_port);
+        }
         let now = crate::timestamps::now();
         let local_invite = LocalInviteOperation::new(
             LocalInvitePurpose::Initial,
@@ -886,7 +896,7 @@ impl SipEngine {
                     call.remote_offered_video = remote_offered_video;
                     call.sdp_session_ver = answer_sdp_session_ver;
                     call.rtp_session = Some(Arc::clone(&rtp_session));
-                    if super::wire::is_tls(remote_addr) {
+                    if super::wire::is_stream(remote_addr) {
                         call.tls_answer_media = Some(TlsAnswerMedia::Initial(media_permissions));
                         call.mark_connected(media_permissions, |_| {});
                     } else {
