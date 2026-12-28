@@ -551,9 +551,10 @@ fn response_registration_expires_on(
     fallback: u32,
     (host, port, transport): (&str, u16, &str),
 ) -> u32 {
+    let headers = normalized_registration_headers(msg);
     let mut implicit_stream_expiry = None;
     let mut rewritten_udp_expiry = None;
-    for contact in registration_contacts(msg) {
+    for contact in registration_contacts(&headers) {
         let Some(expires) =
             extract_param(contact, "expires").and_then(|value| value.parse::<u32>().ok())
         else {
@@ -594,7 +595,7 @@ fn response_registration_expires_on(
     implicit_stream_expiry
         .or(rewritten_udp_expiry)
         .or_else(|| {
-            extract_single_header(msg, "Expires").and_then(|value| value.parse::<u32>().ok())
+            extract_single_header(&headers, "Expires").and_then(|value| value.parse::<u32>().ok())
         })
         .unwrap_or(fallback)
 }
@@ -698,9 +699,15 @@ fn matches_advertised_contact_on(
         })
 }
 
-fn unfolded_registration_headers(msg: &str) -> Cow<'_, str> {
+// SIP HCOLON permits SP/HTAB before the colon. Normalize before checking
+// singleton Expires so differently spaced duplicates are still ambiguous.
+fn normalized_registration_headers(msg: &str) -> Cow<'_, str> {
     let headers = header_section(msg);
-    if !headers.contains("\n ") && !headers.contains("\n\t") {
+    if !headers.contains("\n ")
+        && !headers.contains("\n\t")
+        && !headers.contains(" :")
+        && !headers.contains("\t:")
+    {
         return Cow::Borrowed(headers);
     }
     let mut lines = headers.lines();
@@ -712,7 +719,13 @@ fn unfolded_registration_headers(msg: &str) -> Cow<'_, str> {
             unfolded.push_str(line.trim_start_matches([' ', '\t']));
         } else {
             unfolded.push_str("\r\n");
-            unfolded.push_str(line);
+            if let Some((name, value)) = line.split_once(':') {
+                unfolded.push_str(name.trim_end_matches([' ', '\t']));
+                unfolded.push(':');
+                unfolded.push_str(value);
+            } else {
+                unfolded.push_str(line);
+            }
         }
     }
     Cow::Owned(unfolded)
@@ -730,7 +743,7 @@ fn removal_leaves_contact_listed_on(
     port: u16,
     transport: Option<&str>,
 ) -> bool {
-    let headers = unfolded_registration_headers(msg);
+    let headers = normalized_registration_headers(msg);
     let global_expiry = extract_single_header(&headers, "Expires");
     let mut contacts = registration_contacts(&headers);
     contacts.any(|contact| {
@@ -1270,6 +1283,9 @@ impl SipEngine {
         };
 
         let auth_line = register_auth_line(auth_header);
+        // A registrar may echo only the Contact when acknowledging removal.
+        // Keep the zero lifetime outside the URI so the binding still matches.
+        let contact_expiry = if expires == 0 { ";expires=0" } else { "" };
 
         format!(
             "REGISTER sip:{domain} SIP/2.0\r\n\
@@ -1279,7 +1295,7 @@ impl SipEngine {
              To: <sip:{user}@{domain}>\r\n\
              Call-ID: {call_id}\r\n\
              CSeq: {cseq} REGISTER\r\n\
-             Contact: <sip:{user}@{ip}:{port}>\r\n\
+             Contact: <sip:{user}@{ip}:{port}>{contact_expiry}\r\n\
              {auth_line}\
              Expires: {expires}\r\n\
              Allow: INVITE, ACK, CANCEL, BYE, MESSAGE, OPTIONS\r\n\
@@ -1881,6 +1897,9 @@ mod tests {
                     .unwrap();
             let request = std::str::from_utf8(&buffer[..length]).unwrap();
             assert!(request.contains("Expires: 0\r\n"));
+            assert!(extract_header(request, "Contact")
+                .unwrap()
+                .ends_with(">;expires=0"));
             assert!(!waiting.is_finished());
             assert!(matches!(
                 engine.get_registration_status("account-1"),
@@ -1889,7 +1908,8 @@ mod tests {
                 )
             ));
             assert!(!engine.is_trusted_signaling_peer(peer.local_addr().unwrap()));
-            let headers = ["Via", "From", "To", "Call-ID", "CSeq"]
+            // Some registrars echo the removed Contact without a global Expires.
+            let headers = ["Via", "From", "To", "Call-ID", "CSeq", "Contact"]
                 .map(|name| format!("{name}: {}\r\n", extract_header(request, name).unwrap()))
                 .join("");
             let response =
@@ -1969,6 +1989,7 @@ mod tests {
             .await
             .unwrap();
         let (initial, client) = receive_register(&old_registrar).await;
+        assert!(extract_header(&initial, "Contact").unwrap().ends_with('>'));
         let old_success = registrar_reply(&initial, 200);
         old_registrar
             .send_to(old_success.as_bytes(), client)
@@ -2012,6 +2033,9 @@ mod tests {
                             .unwrap();
                         let (retry, _) = receive_register(&old_registrar).await;
                         assert_eq!(extract_header(&retry, "Expires"), Some("0"));
+                        assert!(extract_header(&retry, "Contact")
+                            .unwrap()
+                            .ends_with(">;expires=0"));
                         assert!(extract_header(&retry, "Authorization").is_some());
                         assert_ne!(
                             extract_header(&retry, "CSeq"),
@@ -2042,6 +2066,7 @@ mod tests {
                     let contact = if still_bound {
                         extract_header(&final_request, "Contact")
                             .unwrap()
+                            .trim_end_matches(";expires=0")
                             .replace('>', ";x-pbx=1>")
                     } else {
                         "<sip:1001@192.0.2.10:7777>".to_owned()
@@ -3148,11 +3173,39 @@ Expires: 300\r\nContent-Length: 0\r\n\r\n";
     }
 
     #[test]
+    fn registration_lifetimes_allow_header_whitespace_without_accepting_ambiguity() {
+        let endpoint = ("192.0.2.5", 5062, "udp");
+        let listed =
+            |msg: &str| super::removal_leaves_contact_listed(msg, "Agent", endpoint.0, endpoint.1);
+        for name in ["Contact ", "m\t"] {
+            let response = format!("SIP/2.0 200 OK\r\n{name}: <sip:Agent@192.0.2.5:5062>");
+            let positive = format!("{response};expires=120\r\nExpires: 0\r\n\r\n");
+            assert!(listed(&positive));
+            assert_eq!(
+                response_registration_expires_on(&positive, "Agent", 60, endpoint),
+                120
+            );
+            assert!(listed(&format!("{response}\r\n\r\n")));
+            let zero = format!("{response}\r\nExpires \t: 0\r\n\r\n");
+            assert!(!listed(&zero));
+            assert_eq!(
+                response_registration_expires_on(&zero, "Agent", 60, endpoint),
+                0
+            );
+            assert!(listed(&format!(
+                "{response}\r\nExpires: 0\r\nExpires : 120\r\n\r\n"
+            )));
+        }
+    }
+
+    #[test]
     fn removal_requires_an_unambiguous_zero_expiry_for_a_listed_binding() {
         for (parameters, global, listed) in [
             ("", "", true),
             ("", "Expires: 99\r\n", true),
             ("", "Expires: 0\r\n", false),
+            ("", "Expires \t: 0\r\n", false),
+            ("", "Expires: 0\r\nExpires : 60\r\n", true),
             ("", "Expires: malformed\r\n", true),
             (";expires=000", "Expires: 99\r\n", false),
             (";expires=12", "Expires: 0\r\n", true),

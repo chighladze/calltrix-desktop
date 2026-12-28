@@ -409,6 +409,30 @@ fn sdes_lines_cannot_leave_on_tcp_or_udp() {
 }
 
 #[test]
+fn stream_contact_preserves_only_the_generated_unregister_expiry() {
+    let local = "127.0.0.1:5999".parse().unwrap();
+    let request = register(5060).replace(">\r\n", ">;expires=0\r\nExpires: 0\r\n");
+    for (kind, transport) in [(StreamKind::Tcp, "tcp"), (StreamKind::Tls, "tls")] {
+        let frame = framing::stream_packet(request.as_bytes(), local, 5060, kind).unwrap();
+        let frame = std::str::from_utf8(&frame).unwrap();
+        assert!(frame.contains(&format!(
+            "Contact: <sip:100@{local};transport={transport}>;expires=0\r\nExpires: 0\r\n"
+        )));
+        for bad in [
+            request.replace("REGISTER ", "INVITE "),
+            request.replace(";expires=0", ";expires=1"),
+            request.replace(";expires=0", ";expires=0;x=1"),
+            request.replace("Expires: 0", "Expires: 300"),
+            request.replace("Expires: 0\r\n", ""),
+            request.replace("Expires: 0", "Expires: 0\r\nExpires: 300"),
+            request.replace("Expires: 0", "Expires: 0\r\nexpires \t: 300"),
+        ] {
+            assert!(framing::stream_packet(bad.as_bytes(), local, 5060, kind).is_err());
+        }
+    }
+}
+
+#[test]
 fn updates_local_contacts_preserving_reply_via_redirect_target_and_body() {
     let address = "127.0.0.1:5999".parse().unwrap();
     let body =

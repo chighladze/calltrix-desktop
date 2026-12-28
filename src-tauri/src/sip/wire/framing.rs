@@ -127,6 +127,19 @@ async fn read_packet<R: AsyncBufRead + Unpin>(reader: &mut R) -> io::Result<Pack
     Ok(frame)
 }
 
+fn is_local_removal(headers: &str) -> bool {
+    // Only our canonical removal request may carry a Contact parameter.
+    // Count noncanonical spellings as well to reject conflicting duplicates.
+    headers.starts_with("REGISTER ")
+        && headers
+            .lines()
+            .filter(|line| {
+                line.split_once(':')
+                    .is_some_and(|(name, _)| name.trim_ascii_end().eq_ignore_ascii_case("Expires"))
+            })
+            .eq(["Expires: 0"])
+}
+
 // Preserve foreign Via values, routing headers, signed request URI, redirect
 // target and body. Only locally generated sent-by and Contact are changed.
 pub(super) fn stream_packet(
@@ -169,6 +182,13 @@ pub(super) fn stream_packet(
             .filter(|_| update_contact)
         {
             let (user, endpoint) = contact.rsplit_once('@').ok_or_else(malformed)?;
+            // Preserve only the binding removal parameter emitted by the
+            // REGISTER builder. URI transport stays inside the angle brackets.
+            let (endpoint, expiry) = match endpoint.strip_suffix(";expires=0") {
+                Some(address) if is_local_removal(headers) => (address, ";expires=0"),
+                Some(_) => return Err(malformed()),
+                None => (endpoint, ""),
+            };
             let address = endpoint
                 .strip_suffix('>')
                 .map(|text| text.strip_suffix(transport).unwrap_or(text))
@@ -177,8 +197,9 @@ pub(super) fn stream_packet(
             if !address.is_ipv4() || (address != local && address.port() != udp_port) {
                 return Err(malformed());
             }
-            output
-                .extend_from_slice(format!("Contact: <sip:{user}@{local}{transport}>").as_bytes());
+            output.extend_from_slice(
+                format!("Contact: <sip:{user}@{local}{transport}>{expiry}").as_bytes(),
+            );
         } else {
             output.extend_from_slice(line.as_bytes());
         }
