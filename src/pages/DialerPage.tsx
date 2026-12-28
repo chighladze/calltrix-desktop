@@ -174,7 +174,6 @@ export function DialerPage() {
 
   if (activeCall) return <ActiveCallView key={activeCall.callId} call={activeCall} />;
   const selectedAccount = accounts.find(account => account.id === selectedAccountId);
-  const readiness = getDialerReadiness(selectedAccount, selectedAccountId ? getStatus(selectedAccountId) : "unregistered", switchingAccountIds.length > 0);
   const selectedAccountLabel = selectedAccount
     ? formatSipLabel(selectedAccount.label, `${selectedAccount.username}@${selectedAccount.server}`) : "Select SIP account";
   const microphoneGuidance = getMicrophoneVolumeGuidance(micVol, micBoost);
@@ -201,9 +200,6 @@ export function DialerPage() {
             {accounts.length > 0 && <button type="button" onClick={openAccountSettings} aria-label="Add SIP account" title="Add account"
               className="absolute right-0 flex h-7 w-7 items-center justify-center rounded-full border border-white/10 bg-white/5 text-surface-300 backdrop-blur-md transition-all hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary-300/80"><Plus size={13} aria-hidden="true" /></button>}
           </div>
-          <p role="status" className={clsx("text-center text-[10px] leading-snug", readiness.ready ? "text-success-300" : "text-surface-400")}>
-            {loadingEmptyAccounts ? "Loading SIP accounts…" : readiness.message}
-          </p>
           {accountError && <p role="alert" className="text-center text-[10px] text-danger-300">{accountError} <button type="button" disabled={accountLoading} aria-label="Retry loading accounts" className="underline focus-visible:ring-2" onClick={() => void loadAccounts()}>Retry</button></p>}
         </div>
 

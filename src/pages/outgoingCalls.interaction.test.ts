@@ -622,7 +622,8 @@ describe("CT-01 outgoing call interactions", () => {
     expect(useCallStore.getState().outgoingAttempt).toBeNull();
     if (path === "/") {
       expect(button("Call").props.disabled).toBe(true);
-      expect(renderer!.root.findAllByProps({ role: "status" }).some(node => textContent(node).includes("offline"))).toBe(true);
+      expect(button("Call").props.title).toContain("Account offline. Use the status control above");
+      expect(renderer!.root.findAllByProps({ role: "status" }).some(node => textContent(node).includes("Account offline"))).toBe(false);
     } else {
       const alerts = renderer!.root.findAllByProps({ role: "alert" });
       expect(alerts).toHaveLength(1);
