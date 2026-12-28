@@ -3,7 +3,7 @@ import { CircleAlert, Loader2, LockOpen } from "lucide-react";
 import { useId } from "react";
 import type { RegistrationStatus } from "../types";
 import type { SipConnectionPreset } from "../utils/productCapabilities";
-import { getRegistrationStatusAction, type RegistrationStatusAction } from "../utils/registrationStatusToggle";
+import { getRegistrationStatusAction, registrationActionError, type RegistrationStatusAction } from "../utils/registrationStatusToggle";
 import { HANDOVER_UNCONFIRMED } from "../utils/sipRegistration";
 
 interface RegistrationStatusButtonProps {
@@ -28,6 +28,7 @@ interface RegistrationStatusPresentation {
 }
 
 function getRegistrationStatusPresentation({
+  preset,
   status,
   canToggle,
   pendingAction,
@@ -41,6 +42,17 @@ function getRegistrationStatusPresentation({
   const online = status === "registered";
 
   if (!canToggle) {
+    if (preset) {
+      return {
+        label: "Disabled",
+        description: "Enable this SIP account in Settings to change its status.",
+        title: "Enable this SIP account in Settings",
+        announcement: "The selected SIP account is disabled.",
+        tone: "offline",
+        busy: false,
+        error: false,
+      };
+    }
     return {
       label: "No account",
       description: "Add a SIP account to enable status control.",
@@ -54,7 +66,7 @@ function getRegistrationStatusPresentation({
 
   if (blockedByOtherAccount) {
     return {
-      label: "Updating…",
+      label: "Wait…",
       description: "Finishing a SIP status change for another account.",
       title: "Finishing another SIP status change",
       announcement: "Finishing a SIP status change for another account.",
@@ -66,7 +78,7 @@ function getRegistrationStatusPresentation({
 
   if (pendingAction === "go-offline" || status === "unregistering") {
     return {
-      label: "Disconnecting…",
+      label: "Wait…",
       description: "Disconnecting the SIP account.",
       title: "Going offline",
       announcement: "Disconnecting the SIP account.",
@@ -78,7 +90,7 @@ function getRegistrationStatusPresentation({
 
   if (pendingAction === "go-online" || status === "registering") {
     return {
-      label: "Connecting…",
+      label: "Wait…",
       description: "Connecting the SIP account.",
       title: "Going online",
       announcement: "Connecting the SIP account.",
@@ -108,12 +120,15 @@ function getRegistrationStatusPresentation({
   }
 
   if (status === "unregisterFailed") {
-    const feedback = errorMessage ? `${errorMessage} Press to retry going offline.` : operationError;
+    const reason = errorMessage ?? "The SIP server did not confirm disconnection.";
+    const feedback = reason === registrationActionError("go-offline", null)
+      ? reason
+      : `${reason} Press to retry going offline.`;
     return {
-      label: "Unconfirmed",
-      description: feedback ?? "The server did not confirm going offline. Press to retry.",
+      label: "Retry",
+      description: feedback,
       title: errorMessage ?? operationError ?? "Retry going offline",
-      announcement: feedback ?? "Offline status is unconfirmed. Press to retry.",
+      announcement: feedback,
       tone: "error", busy: false, error: true,
     };
   }
@@ -160,6 +175,7 @@ export function RegistrationStatusButton({
 }: RegistrationStatusButtonProps) {
   const descriptionId = useId();
   const presentation = getRegistrationStatusPresentation({
+    preset,
     status,
     canToggle,
     pendingAction,
@@ -169,6 +185,7 @@ export function RegistrationStatusButton({
   });
   const disabled = !canToggle || presentation.busy;
   const online = status === "registered";
+  const retryDisconnect = !disabled && status === "unregisterFailed";
   const canConnect = !disabled && getRegistrationStatusAction(status) === "go-online";
 
   return (
@@ -179,7 +196,7 @@ export function RegistrationStatusButton({
         disabled={disabled}
         aria-label="SIP online status"
         aria-describedby={descriptionId}
-        aria-pressed={online}
+        aria-pressed={status === "unregisterFailed" ? undefined : online}
         aria-busy={presentation.busy}
         title={presentation.title}
         className={clsx(
@@ -208,7 +225,7 @@ export function RegistrationStatusButton({
           />
         ) : presentation.error ? (
           <CircleAlert size={10} className="shrink-0" aria-hidden="true" />
-        ) : (
+        ) : canToggle ? (
           <span
             aria-hidden="true"
             className={clsx(
@@ -216,9 +233,17 @@ export function RegistrationStatusButton({
               online ? "bg-success-400" : "bg-surface-500",
             )}
           />
-        )}
-        <span className="min-w-0 truncate">{presentation.label}</span>
+        ) : null}
+        <span className="whitespace-nowrap">{presentation.label}</span>
       </button>
+      {retryDisconnect && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute left-0 top-full mt-2 hidden w-60 rounded-lg border border-danger-500/25 bg-surface-950 px-3 py-2 text-[11px] leading-snug text-danger-200 shadow-lg peer-hover:block peer-focus-visible:block"
+        >
+          {presentation.description}
+        </span>
+      )}
       {canConnect && preset?.srtp === "disabled" && (
         <>
           <span

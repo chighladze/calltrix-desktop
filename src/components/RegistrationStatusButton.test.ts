@@ -87,9 +87,32 @@ describe("RegistrationStatusButton", () => {
     expect(pending).toContain("Disconnecting");
     expect(pending).toContain('aria-busy="true"');
     const failed = renderButton({ status: "unregisterFailed" });
-    expect(failed).toContain("Unconfirmed");
+    expect(failed).toContain(">Retry<");
+    expect(failed).not.toContain("aria-pressed=");
     expect(failed).toContain('title="Retry going offline"');
     expect(failed).not.toContain(">Offline<");
+    expect(failed).not.toContain(">Online<");
+    expect(failed).not.toContain('disabled=""');
+    expect(failed).toContain("The SIP server did not confirm disconnection. Press to retry going offline.");
+  });
+
+  it("shows a single disconnection hint on hover and keyboard focus, even without a detailed reason", () => {
+    for (const reason of [null, "The SIP server rejected disconnection (SIP 503)."]) {
+      const failed = renderButton({ status: "unregisterFailed", errorMessage: reason });
+      expect(failed).toContain("peer-hover:block");
+      expect(failed).toContain("peer-focus-visible:block");
+      const detail = reason ?? "The SIP server did not confirm disconnection.";
+      expect(failed).toContain(`>${detail} Press to retry going offline.</span>`);
+      expect(failed).not.toContain("Unencrypted");
+    }
+  });
+
+  it("does not repeat retry instructions for a generic command failure", () => {
+    const reason = registrationActionError("go-offline", "private detail");
+    const markup = renderButton({ status: "unregisterFailed", errorMessage: reason, operationError: reason });
+    expect(markup).toContain(`>${reason}</span>`);
+    expect(markup).not.toContain("private detail");
+    expect(markup).not.toContain("retry. Press to retry");
   });
   it("shows the current Offline state and describes the direct action", () => {
     const markup = renderButton();
@@ -117,7 +140,9 @@ describe("RegistrationStatusButton", () => {
       pendingAction: "go-online",
     });
 
-    expect(markup).toContain(">Connecting…<");
+    expect(markup).toContain(">Wait…<");
+    expect(markup).toContain('title="Going online"');
+    expect(markup).toContain("Connecting the SIP account.");
     expect(markup).toContain(" disabled");
     expect(markup).toContain('aria-busy="true"');
     expect(markup).toContain("motion-reduce:animate-none");
@@ -129,7 +154,9 @@ describe("RegistrationStatusButton", () => {
       pendingAction: "go-offline",
     });
 
-    expect(markup).toContain(">Disconnecting…<");
+    expect(markup).toContain(">Wait…<");
+    expect(markup).toContain('title="Going offline"');
+    expect(markup).toContain("Disconnecting the SIP account.");
     expect(markup).toContain('aria-pressed="true"');
     expect(markup).toContain("h-6");
     expect(markup).toContain("w-[60px]");
@@ -155,7 +182,7 @@ describe("RegistrationStatusButton", () => {
   it("exposes a global busy state while another account command finishes", () => {
     const markup = renderButton({ blockedByOtherAccount: true });
 
-    expect(markup).toContain(">Updating…<");
+    expect(markup).toContain(">Wait…<");
     expect(markup).toContain(" disabled");
     expect(markup).toContain('aria-busy="true"');
     expect(markup).toContain(
@@ -176,13 +203,22 @@ describe("RegistrationStatusButton", () => {
   });
 
   it("uses a native disabled state when no account is selected", () => {
-    const markup = renderButton({ canToggle: false });
+    const markup = renderButton({ canToggle: false, preset: undefined });
 
     expect(markup).toContain(">No account<");
     expect(markup).toContain(" disabled");
     expect(markup).toContain(
       'title="Add a SIP account to enable status control"',
     );
+  });
+
+  it("does not tell the operator to add an account when the selected account is disabled", () => {
+    const markup = renderButton({ canToggle: false });
+    expect(markup).toContain(">Disabled<");
+    expect(markup).toContain("Enable this SIP account in Settings");
+    expect(markup).toContain(" disabled");
+    expect(markup).not.toContain("No account");
+    expect(markup).not.toContain("Add a SIP account");
   });
 
   it("includes reduced-motion and tactile press feedback", () => {
