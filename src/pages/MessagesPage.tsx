@@ -6,15 +6,16 @@ import { ContextMenu, type MenuItem } from "../components/ContextMenu";
 import { useAccountStore } from "../store/accountStore";
 import type { Account, IncomingMessageEvent, Message, MessageStatus, MessageThread } from "../types";
 import { messageApi } from "../utils/api";
+import { getErrorText, MIXED_TCP_ERROR, MIXED_TCP_GUIDANCE } from "../utils/sipRegistration";
 
-type SenderIdentity = Pick<Account, "id" | "server" | "port" | "domain" | "username">;
+type SenderIdentity = Pick<Account, "id" | "server" | "port" | "domain" | "username" | "transport" | "srtp">;
 
 function selectedSender(): SenderIdentity | null {
   const { accounts, selectedAccountId } = useAccountStore.getState();
   const selected = accounts.find(account => account.id === selectedAccountId);
   if (!selected) return null;
-  const { id, server, port, domain, username } = selected;
-  return { id, server, port, domain, username };
+  const { id, server, port, domain, username, transport, srtp } = selected;
+  return { id, server, port, domain, username, transport, srtp };
 }
 
 function senderIssue(accountId: string | null, state: ReturnType<typeof useAccountStore.getState>, draft: SenderIdentity | null) {
@@ -23,6 +24,7 @@ function senderIssue(accountId: string | null, state: ReturnType<typeof useAccou
     return "Select an enabled SIP account and start a new message.";
   }
   if (draft && (account.server !== draft.server || account.port !== draft.port ||
+    account.transport !== draft.transport || account.srtp !== draft.srtp ||
     account.domain !== draft.domain || account.username !== draft.username)) {
     return "SIP account changed. Verify the number and start a new message.";
   }
@@ -210,9 +212,10 @@ export function MessagesPage() {
         const matches = updated.filter(thread => thread.accountId === sender && thread.remoteNumber === target);
         openView(matches.length === 1 ? matches[0] : null);
       }
-    } catch {
+    } catch (error) {
       if (started !== view.current) return;
-      setSendError("Message could not be sent. Check the number and SIP connection.");
+      setSendError(getErrorText(error, "") === MIXED_TCP_ERROR
+        ? MIXED_TCP_GUIDANCE : "Message could not be sent. Check the number and SIP connection.");
       void loadThreads();
       if (selectedThread) void loadMessages(selectedThread);
     } finally {
