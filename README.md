@@ -57,6 +57,11 @@ See the [release process](docs/RELEASE_PROCESS.md) and the
 3. Place a test call. **Online** confirms registration. Check the label on
    the connected call to see how the audio is protected.
 
+If the status changes to **Retry** while going offline, your account settings
+are still saved. The server has not confirmed disconnection. Hover over the
+button or focus it with the keyboard for details. Select **Retry** to request
+disconnection again. Wait for **Offline** before switching accounts.
+
 | Setting | Suggested port | Connected call label | Protection |
 | --- | --- | --- | --- |
 | UDP + RTP (new account default in v0.1.1) | 5060 | Unencrypted | Signaling, messages and audio sent in the clear |

@@ -73,12 +73,15 @@ The registrar may still have the old binding. You can reconnect the same
 account with the same transport, server, port and SIP identity. To switch
 accounts or transports, wait for any unconfirmed binding to expire.
 
-Registration exposes unregistering, confirmed unregistered and unregisterFailed.
-The dialer and Settings share one native account switch. For live connections,
+The dialer and Settings share one native account switch. A selection made
+during a status change waits for that command to finish. Removal requests
+set both `Expires: 0` and `Contact` parameter `expires=0`, including on
+authenticated retries. This lets a registrar that echoes only the contact
+confirm removal. For live connections,
 the registrar must confirm removal of the previous binding before the next
 account can register. If a `200 OK` still lists the client's old contact with a
-positive or unclear lifetime, the next account stays offline. The user can
-retry going offline on the previous account after a failed confirmation. The
+positive or unclear lifetime, the next account stays offline. Select **Retry**
+on the previous account to repeat the request to go offline. The
 dialer status tooltip and the account card in Settings show the reported reason
 when available, such as a timeout, a SIP refusal code, or a contact still listed
 by the registrar. An active dialog can still receive its BYE.

@@ -17,6 +17,9 @@ verification and rollback precautions.
   card keeps the controls accessible if the separate window cannot open.
 - The title bar shows a compact security indicator with details on hover
   and keyboard focus.
+- The title bar shows **Retry** when the SIP server has not confirmed
+  disconnection. Removal requests include a zero lifetime for the contact.
+  Changing accounts during a status change no longer sends duplicate removals.
 - Changing transport or media security while composing a message blocks
   sending the old draft. Verify the number and start a new message.
 - Keep profiles separate. Saving account changes in v0.1.0 can remove the
