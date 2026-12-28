@@ -245,17 +245,11 @@ fn resolve_call_popup_position(
     None
 }
 
-fn visible_main_rect(window: &WebviewWindow) -> Result<Option<PhysicalRect>, String> {
-    if window
-        .is_visible()
-        .map_err(|_| "Unable to read main window visibility")?
-        && !window
-            .is_minimized()
-            .map_err(|_| "Unable to read main window state")?
-    {
-        return window_rect(window).map(Some);
+fn visible_main_rect(window: &WebviewWindow) -> Option<PhysicalRect> {
+    if window.is_visible().ok()? && !window.is_minimized().ok()? {
+        return window_rect(window).ok();
     }
-    Ok(None)
+    None
 }
 
 fn call_popup_fits(
@@ -273,6 +267,40 @@ fn call_popup_fits(
         && obstacles
             .iter()
             .all(|other| intersection_area(*other, rect) == 0)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum CallPopupTarget {
+    Keep(PhysicalRect),
+    Move {
+        point: PhysicalPoint,
+        allow_main_overlap: bool,
+    },
+}
+
+fn plan_call_popup(
+    current: Option<PhysicalRect>,
+    saved: Option<PhysicalPoint>,
+    logical_size: tauri::LogicalSize<f64>,
+    main: Option<PhysicalRect>,
+    monitors: &[MonitorWorkArea],
+    obstacles: &[PhysicalRect],
+    randomize: bool,
+) -> Option<CallPopupTarget> {
+    // Search every display before overlapping main. A visible card stays put
+    // when there is no better spot. Other calls and work areas remain mandatory.
+    let try_place = |avoid: Option<PhysicalRect>| {
+        if let Some(rect) = current.filter(|r| call_popup_fits(*r, avoid, monitors, obstacles)) {
+            return Some(CallPopupTarget::Keep(rect));
+        }
+        resolve_call_popup_position(saved, logical_size, avoid, monitors, obstacles, randomize).map(
+            |point| CallPopupTarget::Move {
+                point,
+                allow_main_overlap: main.is_some() && avoid.is_none(),
+            },
+        )
+    };
+    try_place(main).or_else(|| main.and_then(|_| try_place(None)))
 }
 
 #[tauri::command]
@@ -322,9 +350,8 @@ pub(crate) async fn place_call_popup(
             return Err("Call window is not visible".into());
         }
         if request.focus {
-            popup
-                .set_focus()
-                .map_err(|_| "Unable to focus call window")?;
+            // Windows may deny focus even though the popup is already usable.
+            let _ = popup.set_focus();
         }
     }
     Ok(Some(PopupPhysicalPosition {
@@ -341,10 +368,10 @@ fn position_call_popup(
     already_visible: bool,
 ) -> Result<Option<PhysicalRect>, String> {
     if request.bring_main_to_front {
-        window.show().map_err(|_| "Unable to show main window")?;
-        window
-            .unminimize()
-            .map_err(|_| "Unable to restore main window")?;
+        // Main restoration can finish after the popup. Its move/resize event
+        // triggers a layout recheck, so it need not delay the ringing card.
+        let _ = window.show();
+        let _ = window.unminimize();
     }
     let mut preferred_position = request.saved_position.map(|p| PhysicalPoint {
         x: i64::from(p.x),
@@ -352,12 +379,8 @@ fn position_call_popup(
     });
     // Windows may relocate and resize a WebView on its first move across
     // display scales. On a mismatch, reapply the position once at the settled DPI.
-    for _ in 0..2 {
-        let main = visible_main_rect(window)?;
-        if request.bring_main_to_front && main.is_none() {
-            // Wait for the restored window to have a real position before placing a card.
-            return Err("Main window is still being restored".into());
-        }
+    for attempt in 0..2 {
+        let main = visible_main_rect(window);
         let monitors = monitor_areas(window)?;
         let obstacles: Vec<_> = app
             .webview_windows()
@@ -370,27 +393,28 @@ fn position_call_popup(
             .take(128)
             .filter_map(|w| window_rect(w).ok())
             .collect();
-        if already_visible {
-            let current = window_rect(popup)?;
-            if call_popup_fits(current, main, &monitors, &obstacles) {
-                return Ok(Some(current));
-            }
-        }
+        let current = already_visible.then(|| window_rect(popup)).transpose()?;
         let size = popup
             .outer_size()
             .map_err(|_| "Unable to read call window size")?;
         let scale = popup
             .scale_factor()
             .map_err(|_| "Unable to read call window scale")?;
-        let Some(point) = resolve_call_popup_position(
+        let (point, allow_main_overlap) = match plan_call_popup(
+            current,
             preferred_position,
             size.to_logical::<f64>(scale),
             main,
             &monitors,
             &obstacles,
             request.randomize,
-        ) else {
-            return Ok(None);
+        ) {
+            None => return Ok(None),
+            Some(CallPopupTarget::Keep(rect)) => return Ok(Some(rect)),
+            Some(CallPopupTarget::Move {
+                point,
+                allow_main_overlap,
+            }) => (point, allow_main_overlap),
         };
         popup
             .set_position(tauri::PhysicalPosition::new(
@@ -399,7 +423,13 @@ fn position_call_popup(
             ))
             .map_err(|_| "Unable to position call window")?;
         let actual = window_rect(popup)?;
-        if call_popup_fits(actual, visible_main_rect(window)?, &monitors, &obstacles) {
+        // If main moves under the card twice, preserve the on-screen popup.
+        let avoid = if allow_main_overlap || attempt == 1 {
+            None
+        } else {
+            visible_main_rect(window)
+        };
+        if call_popup_fits(actual, avoid, &monitors, &obstacles) {
             return Ok(Some(actual));
         }
         preferred_position = Some(point);
@@ -1508,24 +1538,108 @@ mod placement_tests {
     }
 
     #[test]
-    fn maximized_main_with_no_second_display_uses_inline_controls() {
+    fn maximized_main_with_no_second_display_keeps_the_popup_on_screen() {
         let displays = monitors();
         let display = &displays[..1];
         let size = tauri::LogicalSize::new(320.0, 430.0);
-        assert_eq!(
-            resolve_call_popup_position(None, size, Some(display[0].rect()), display, &[], false),
-            None
-        );
+        let main = Some(display[0].rect());
+        let Some(CallPopupTarget::Move {
+            point,
+            allow_main_overlap: true,
+        }) = plan_call_popup(None, None, size, main, display, &[], false)
+        else {
+            panic!("a maximized main window must not block a separate popup");
+        };
+        let extent = PhysicalExtent {
+            width: 320,
+            height: 430,
+        };
+        assert!(contains(display[0].rect(), PhysicalRect::at(point, extent)));
         assert!(resolve_call_popup_position(None, size, None, display, &[], false).is_some());
-        assert!(resolve_call_popup_position(
-            None,
+        let current = PhysicalRect::at(point, extent);
+        assert_eq!(
+            plan_call_popup(Some(current), None, size, main, display, &[], true),
+            Some(CallPopupTarget::Keep(current))
+        );
+        // A second display with free space takes priority over main overlap.
+        let Some(CallPopupTarget::Move {
+            point,
+            allow_main_overlap: false,
+        }) = plan_call_popup(
+            Some(current),
+            Some(point),
             size,
-            Some(display[0].rect()),
+            main,
             &displays,
             &[],
-            false
+            false,
         )
-        .is_some());
+        else {
+            panic!("expected relocation onto the second display");
+        };
+        let scaled = PhysicalExtent {
+            width: 480,
+            height: 645,
+        };
+        assert!(contains(
+            displays[1].rect(),
+            PhysicalRect::at(point, scaled)
+        ));
+    }
+
+    #[test]
+    fn overlapping_main_does_not_allow_covering_another_call_or_the_taskbar() {
+        let display = MonitorWorkArea {
+            x: 0,
+            y: 0,
+            width: 960,
+            height: 645,
+            scale_factor: 1.5,
+        };
+        let main = Some(PhysicalRect {
+            x: 150,
+            width: 660,
+            ..display.rect()
+        });
+        let size = tauri::LogicalSize::new(320.0, 430.0);
+        let sibling = PhysicalRect {
+            width: 480,
+            ..display.rect()
+        };
+        let saved = PhysicalPoint { x: 0, y: 0 };
+        for randomize in [true, false] {
+            assert_eq!(
+                plan_call_popup(
+                    Some(sibling),
+                    Some(saved),
+                    size,
+                    main,
+                    &[display],
+                    &[sibling],
+                    randomize
+                ),
+                Some(CallPopupTarget::Move {
+                    point: PhysicalPoint { x: 480, y: 0 },
+                    allow_main_overlap: true,
+                }),
+            );
+        }
+        let blocked = PhysicalRect {
+            width: 481,
+            ..sibling
+        };
+        assert_eq!(
+            plan_call_popup(None, None, size, main, &[display], &[blocked], false),
+            None
+        );
+        let too_short = MonitorWorkArea {
+            height: 644,
+            ..display
+        };
+        assert_eq!(
+            plan_call_popup(None, None, size, main, &[too_short], &[], false),
+            None
+        );
     }
 
     #[test]

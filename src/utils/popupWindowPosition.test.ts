@@ -137,6 +137,7 @@ function createIncomingPopup(
   onReady?: () => void,
   shouldPresent?: (alreadyPlaced: boolean) => boolean,
   onInline = vi.fn(),
+  bringMainToFront = true,
 ) {
   return createPositionedPopup({
     shouldPresent,
@@ -150,7 +151,7 @@ function createIncomingPopup(
     },
     positionKeys: INCOMING_CALL_POPUP_POSITION_KEYS,
     kind: "incomingCall",
-    bringMainToFront: true,
+    bringMainToFront,
     description: "incoming call popup",
     onError,
     onReady,
@@ -256,7 +257,7 @@ describe("popup window position persistence", () => {
         kind: "incomingCall",
         savedPosition: null,
         randomize: false,
-        focus: false,
+        focus: true,
         bringMainToFront: true,
       });
       expect(harness.popup.onMoved).toHaveBeenCalledTimes(1);
@@ -265,6 +266,18 @@ describe("popup window position persistence", () => {
     expect(shouldPresent.mock.calls).toEqual([[false], [true]]);
     expect(harness.unlistenReady).toHaveBeenCalledTimes(1);
     expect(harness.unlistenError).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows a ready incoming window without stealing focus when bring-to-front is off", async () => {
+    const harness = positionedPopupHarness();
+    await createIncomingPopup(harness.runtime, undefined, undefined, undefined, undefined, false);
+    harness.triggerWindowEvent("tauri://created");
+    harness.triggerReady();
+    await vi.waitFor(() => {
+      expect(harness.runtime.placeCallPopup).toHaveBeenCalledWith(expect.objectContaining({
+        focus: false, bringMainToFront: false,
+      }));
+    });
   });
 
   it("retains manual placement across a native correction after resizing the main window", async () => {

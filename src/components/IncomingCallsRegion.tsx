@@ -38,12 +38,16 @@ export function IncomingCallsRegion({ children }: { children: ReactNode }) {
     const anchor = anchorRef.current;
     if (!anchor || !host) return;
     const doc = anchor.ownerDocument;
-    host.className = "contents";
     let previous = doc.activeElement instanceof HTMLElement ? doc.activeElement : null;
     const place = () => {
       const parent = openModal(doc) ?? anchor;
       if (parent === host.parentElement) return;
       const focused = doc.activeElement;
+      // Keep the emergency card visually separate from the dialer. Inside a
+      // modal, stay within its own layout and keyboard focus boundary.
+      host.className = parent === anchor
+        ? "fixed inset-x-2 top-11 z-[70] mx-auto max-w-xs"
+        : "contents";
       parent.appendChild(host);
       if (focused instanceof HTMLElement && host.contains(focused) && doc.activeElement !== focused) {
         focused.focus({ preventScroll: true });
@@ -72,7 +76,7 @@ export function IncomingCallsRegion({ children }: { children: ReactNode }) {
   }, [host]);
 
   const region = <section aria-label="Incoming calls" onKeyDown={keepTabInDialog}
-    className="max-h-[35vh] min-w-0 shrink-0 overflow-y-auto overscroll-contain">{children}</section>;
+    className="max-h-[40vh] min-w-0 shrink-0 overflow-y-auto overscroll-contain rounded-2xl border border-primary-400/40 bg-surface-900 shadow-2xl">{children}</section>;
 
   if (!host) return region;
   return <><div ref={anchorRef} className="contents" />{createPortal(region, host)}</>;

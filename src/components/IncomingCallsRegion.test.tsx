@@ -89,6 +89,7 @@ describe("incoming calls while editing a dialog", () => {
     const { doc, anchor, mount, update, observer } = prepare();
     const host = mount();
     expect(host.parentElement).toBe(anchor);
+    expect(host.className).toContain("fixed");
     act(() => renderer!.root.findByType("input").props.onChange({ target: { value: "214" } }));
 
     const dialog = new ElementStub(doc, "dialog");
@@ -98,12 +99,14 @@ describe("incoming calls while editing a dialog", () => {
     doc.dialogs = [dialog];
     update();
     expect(dialog.contains(host)).toBe(true);
+    expect(host.className).toBe("contents");
     expect(doc.activeElement).toBe(editor);
     expect(editor.focus).not.toHaveBeenCalled();
     expect(renderer!.root.findByType("input").props.value).toBe("214");
     doc.dialogs = [];
     update();
     expect(host.parentElement).toBe(anchor);
+    expect(host.className).toContain("fixed");
     expect(renderer!.root.findByType("input").props.value).toBe("214");
     expect(portal.mock.calls.every(([, target]) => target === host)).toBe(true);
     act(() => renderer!.unmount());

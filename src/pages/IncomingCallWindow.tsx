@@ -114,6 +114,13 @@ function IncomingCallCard({ params, detailsStatus, inlineState, existingAction, 
   const actionGateRef = useRef(createIncomingActionGate());
   const sharedActionPendingRef = useRef(false);
   const transferToggleRef = useRef<HTMLButtonElement>(null);
+  const returnToTransfer = useRef(false);
+  useEffect(() => {
+    if (!showTransfer && returnToTransfer.current) {
+      returnToTransfer.current = false;
+      transferToggleRef.current?.focus();
+    }
+  }, [showTransfer]);
   const mountedRef = useRef(true);
   const completedRef = useRef(false);
   const declineAttemptRef = useRef(0);
@@ -462,7 +469,7 @@ function IncomingCallCard({ params, detailsStatus, inlineState, existingAction, 
   return (
     <div
       data-tauri-drag-region
-      className="popup-window-shell w-screen h-screen backdrop-blur-3xl flex flex-col items-center justify-center p-5 text-white overflow-hidden relative select-none cursor-grab active:cursor-grabbing"
+      className="popup-window-shell w-screen h-screen backdrop-blur-3xl flex flex-col items-center [justify-content:safe_center] p-5 text-white overflow-x-hidden overflow-y-auto relative select-none cursor-grab active:cursor-grabbing [&>*]:shrink-0"
     >
       <PopupAnswerHotkey callId={params.callId} enabled={!actionBlocked}
         onAnswerRequested={() => handleAnswer("hotkey")} onError={handleAnswerHotkeyError} />
@@ -489,13 +496,13 @@ function IncomingCallCard({ params, detailsStatus, inlineState, existingAction, 
       )}
 
       <div data-tauri-no-drag className="w-full px-2 mb-1 flex justify-center">
-        <h2 className={showTransfer ? "w-full text-[16px] font-medium leading-snug text-center whitespace-normal break-words select-text cursor-text" : "w-full text-[20px] font-medium leading-snug pt-1 pb-1 text-center whitespace-normal break-words select-text cursor-text"}>
+        <h2 title={displayName} className={showTransfer ? "w-full truncate text-[16px] font-medium leading-snug text-center select-text cursor-text" : "w-full line-clamp-2 text-[20px] font-medium leading-snug text-center whitespace-normal break-words select-text cursor-text"}>
           {displayName}
         </h2>
       </div>
 
       <div data-tauri-no-drag className={showTransfer ? "mb-3 flex items-center justify-center max-w-full px-2" : "mb-8 flex items-center justify-center max-w-full px-2"}>
-        <p className={showTransfer ? "text-surface-400 font-medium text-xs uppercase tracking-wide select-text cursor-text" : "text-surface-400 font-medium text-sm uppercase tracking-wide select-text cursor-text"}>
+        <p title={displayNumber} className={showTransfer ? "truncate text-surface-400 font-medium text-xs uppercase tracking-wide select-text cursor-text" : "truncate text-surface-400 font-medium text-sm uppercase tracking-wide select-text cursor-text"}>
           {displayNumber}
         </p>
       </div>
@@ -568,7 +575,9 @@ function IncomingCallCard({ params, detailsStatus, inlineState, existingAction, 
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
+              aria-label="Cancel transfer"
               onClick={() => {
+                returnToTransfer.current = true;
                 setShowTransfer(false);
                 setActionError("");
               }}
@@ -657,6 +666,7 @@ function IncomingCallCard({ params, detailsStatus, inlineState, existingAction, 
           </div>
 
           <button
+            ref={transferToggleRef}
             type="button"
             onClick={() => {
               setShowTransfer(true);

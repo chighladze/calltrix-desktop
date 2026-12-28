@@ -260,7 +260,7 @@ export async function createPositionedPopup({
         kind,
         savedPosition: readStoredPopupPosition(positionKeys),
         randomize,
-        focus: false,
+        focus: kind === "incomingCall" && bringMainToFront,
         bringMainToFront,
       });
       if (failed) return;

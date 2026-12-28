@@ -355,10 +355,24 @@ describe("SIP event sound ownership", () => {
     await emit("sip-call-state", { callId, state: "disconnected" });
   });
 
-  it("presents a missed incoming event inline when enumeration fails, without duplicating the call on recovery", async () => {
+  it("opens one separate topmost window after a transient discovery failure and a missed push", async () => {
+    getActiveCalls.mockResolvedValue([call(1340, "ringing", "incoming")]);
+    vi.mocked(getOpenIncomingCallPopups).mockRejectedValueOnce(new Error("transient"));
+    await mount([]);
+    await emit("sip-incoming-call", { callId: 1340 });
+    expect(inlineCallIds()).toEqual([]);
+    expect(createPositionedPopup).toHaveBeenCalledOnce();
+    expect(vi.mocked(createPositionedPopup).mock.calls[0][0]).toMatchObject({
+      label: "incoming-call-1340", bringMainToFront: true,
+      windowOptions: { alwaysOnTop: true, url: "/#/incoming-call?callId=1340" },
+    });
+  });
+
+  it("presents a missed incoming event inline when enumeration keeps failing, without duplicating the call on recovery", async () => {
     const ringing = call(1341, "ringing", "incoming");
     getActiveCalls.mockResolvedValue([ringing]);
-    vi.mocked(getOpenIncomingCallPopups).mockRejectedValueOnce(new Error("unavailable"));
+    vi.mocked(getOpenIncomingCallPopups).mockRejectedValueOnce(new Error("unavailable"))
+      .mockRejectedValueOnce(new Error("unavailable"));
     await mount([]);
     expect(inlineCallIds()).toEqual([1341]);
     await emit("sip-incoming-call", { callId: 1341 });

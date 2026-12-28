@@ -506,7 +506,12 @@ export function useSipEvents() {
     const reconcilePopupWindows = async (calls: ActiveCall[], sequence: number) => {
       let popups: Map<number, IncomingPopupWindow>;
       try {
-        popups = await getOpenIncomingCallPopups();
+        popups = await getOpenIncomingCallPopups().catch(error => {
+          // A transient WebView lookup failure must not decide how a
+          // snapshot-only call is presented for its entire lifetime.
+          if (cancelled || sequence !== lastAppliedSnapshotSequence) throw error;
+          return getOpenIncomingCallPopups();
+        });
       } catch {
         if (cancelled || sequence !== lastAppliedSnapshotSequence) return;
         // A missed push must not leave a snapshot-only call without controls.
