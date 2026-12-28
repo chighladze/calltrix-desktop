@@ -414,6 +414,8 @@ export function useSipEvents() {
     const popupRetryPending = new Set<number>();
     const popupAttempts = new Map<number, number>();
     const popupMissing = new Map<number, number>();
+    const absentOnce = new WeakSet<IncomingPopupWindow>();
+    const unplaceableOnce = new WeakSet<IncomingPopupWindow>();
     const popupRetryTimers = new Set<ReturnType<typeof setTimeout>>();
     let layoutTimer: ReturnType<typeof setTimeout> | null = null;
     let checkingLayout = false;
@@ -482,7 +484,7 @@ export function useSipEvents() {
             url: `/#/incoming-call?callId=${callId}`, title: "Incoming Call",
             width: INCOMING_POPUP_WIDTH, height: INCOMING_POPUP_HEIGHT,
             alwaysOnTop: true, decorations: false, transparent: true,
-            resizable: false, skipTaskbar: true,
+            resizable: false, minimizable: false, skipTaskbar: true,
           },
           positionKeys: INCOMING_CALL_POPUP_POSITION_KEYS,
           randomize: settings?.randomPopupPosition === true,
@@ -532,10 +534,16 @@ export function useSipEvents() {
           popupActions.get(id)?.forEach(owner => { owner.missingAt = undefined; });
           if (inlineIds.has(id)) {
             if (canPresent(id) && !popupActions.has(id)) closePopupWindow(id, popup);
-          } else if (!incomingPopups.has(id) && !openingPopup(id)) {
-            // The renderer may have reloaded while this popup stayed open.
-            incomingPopups.set(id, popup);
-            persistPopupPositionOnMove(popup, INCOMING_CALL_POPUP_POSITION_KEYS, "incoming call window");
+          } else if (!openingPopup(id)) {
+            const tracked = incomingPopups.get(id);
+            if (tracked) absentOnce.delete(tracked);
+            else {
+              // The renderer may have reloaded while this popup stayed open.
+              incomingPopups.set(id, popup);
+              persistPopupPositionOnMove(popup, INCOMING_CALL_POPUP_POSITION_KEYS, "incoming call window");
+            }
+            // The OS can hide, minimize or demote an existing window without
+            // destroying it. Reuse recovery polls and never request focus here.
             scheduleLayoutCheck();
           }
           continue;
@@ -563,6 +571,12 @@ export function useSipEvents() {
             presentInline(callId, true);
           }
         } else if (state === "ringing" && canPresent(callId) && !inlineIds.has(callId)) {
+          const tracked = incomingPopups.get(callId);
+          if (tracked && !absentOnce.has(tracked)) {
+            // One incomplete WebView enumeration must not replace a live card.
+            absentOnce.add(tracked);
+            continue;
+          }
           releaseIncomingPopup(callId);
           void openIncomingPopup(callId);
         }
@@ -579,7 +593,15 @@ export function useSipEvents() {
         deferredLayouts.delete(callId);
         try {
           const position = await recheckIncomingPopupPosition(popup);
-          if (position === null && canPresent(callId, true) && incomingPopups.get(callId) === popup && !layoutDeferred(callId)) {
+          if (position !== null) {
+            unplaceableOnce.delete(popup);
+          } else if (canPresent(callId, true) && incomingPopups.get(callId) === popup && !layoutDeferred(callId)) {
+            // A display change can briefly leave no usable work area. Keep
+            // the current controls through the next native layout check.
+            if (!unplaceableOnce.has(popup)) {
+              unplaceableOnce.add(popup);
+              continue;
+            }
             presentInline(callId);
             closePopupWindow(callId, popup);
           }

@@ -9,8 +9,6 @@ use tauri::Emitter;
 const MAX_PENDING_OPERATOR_NOTE_CONTEXTS: usize = 8;
 const NOTES_WINDOW_ENTRY: &str = "index.html#/notes";
 const NOTES_WINDOW_GAP_LOGICAL_PX: f64 = 12.0;
-// Only one incoming popup may inspect occupied space and reveal itself at a time.
-static CALL_POPUP_PLACEMENT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 pub(crate) const NOTES_WINDOW_CLOSE_REQUESTED_EVENT: &str = "notes-window-close-requested";
 pub(crate) const NOTES_WINDOW_STATE_CHANGED_EVENT: &str = "notes-window-state-changed";
 
@@ -312,52 +310,150 @@ pub(crate) async fn place_call_popup(
 ) -> Result<Option<PopupPhysicalPosition>, String> {
     ensure_main_window(window.label())?;
     let call_id = popup_call_id(&request.label)?;
-    let _placement = CALL_POPUP_PLACEMENT.lock().await;
-    let awaiting_answer = || {
-        state
-            .sip
-            .get_incoming_call_status(call_id)
-            .is_some_and(|call| {
-                call.direction == CallDirection::Incoming
-                    && matches!(call.state, CallState::Ringing | CallState::Connecting)
-            })
-    };
-    if !awaiting_answer() {
-        return Err("Incoming call is no longer available".into());
-    }
     let popup = app
         .get_webview_window(&request.label)
         .ok_or("Call window is unavailable")?;
+    let sip = state.sip.clone();
+    // Serialize layout and reveal on the window's owning thread. Keep the
+    // original window handle even if a retry reuses the same label.
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.run_on_main_thread(move || {
+        if !tx.is_closed() {
+            let _ = tx.send(place_ready_call_popup(&window, &popup, &request, || {
+                awaiting_incoming_answer(sip.get_incoming_call_status(call_id))
+            }));
+        }
+    })
+    .map_err(|_| "Unable to schedule call window placement")?;
+    rx.await.map_err(|_| "Call window placement interrupted")?
+}
+
+fn awaiting_incoming_answer(call: Option<IncomingCallStatus>) -> bool {
+    matches!(
+        call,
+        Some(IncomingCallStatus {
+            direction: CallDirection::Incoming,
+            state: CallState::Ringing | CallState::Connecting,
+            ..
+        })
+    )
+}
+
+fn place_ready_call_popup(
+    window: &WebviewWindow,
+    popup: &WebviewWindow,
+    request: &CallPopupPlacementRequest,
+    awaiting_answer: impl Fn() -> bool,
+) -> Result<Option<PopupPhysicalPosition>, String> {
+    if !awaiting_answer() {
+        return Err("Incoming call is no longer available".into());
+    }
+    // A minimized window can still report visible. Restore its real bounds
+    // before placement so the shell's minimized coordinates are never used.
+    if popup
+        .is_minimized()
+        .map_err(|_| "Unable to read call window state")?
+    {
+        restore_call_popup(popup)?;
+    }
     let already_visible = popup
         .is_visible()
         .map_err(|_| "Unable to read call window visibility")?;
-    let position = position_call_popup(&window, &app, &popup, &request, already_visible)?;
+    let position =
+        position_call_popup(window, window.app_handle(), popup, request, already_visible);
     if !awaiting_answer() {
         let _ = popup.destroy();
         return Err("Incoming call is no longer available".into());
     }
-    let Some(rect) = position else {
+    let Some(rect) = position? else {
         return Ok(None);
     };
-    if !already_visible {
-        popup.show().map_err(|_| "Unable to show call window")?;
-        // Native setters are queued. Observe the reveal before the next call
-        // reads the visible windows to find a position for its own popup.
-        if !popup
-            .is_visible()
-            .map_err(|_| "Unable to read call window visibility")?
-        {
-            return Err("Call window is not visible".into());
-        }
-        if request.focus {
-            // Windows may deny focus even though the popup is already usable.
-            let _ = popup.set_focus();
-        }
+    let focus = !already_visible && request.focus;
+    present_call_popup(popup, already_visible, focus)?;
+    if !popup
+        .is_visible()
+        .map_err(|_| "Unable to read call window visibility")?
+    {
+        return Err("Call window is not visible".into());
+    }
+    if focus {
+        // Windows may deny focus even though the popup is already usable.
+        let _ = popup.set_focus();
     }
     Ok(Some(PopupPhysicalPosition {
         x: i32::try_from(rect.x).map_err(|_| "Invalid call window position")?,
         y: i32::try_from(rect.y).map_err(|_| "Invalid call window position")?,
     }))
+}
+
+#[cfg(windows)]
+fn restore_call_popup(popup: &WebviewWindow) -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{ShowWindow, SW_SHOWNOACTIVATE};
+    let hwnd = popup.hwnd().map_err(|_| "Call window is unavailable")?.0;
+    // SAFETY: The handle belongs to this popup and is used synchronously on
+    // its owning thread. Tauri's unminimize uses SW_RESTORE, which activates it.
+    unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
+    if popup
+        .is_minimized()
+        .map_err(|_| "Unable to read call window state")?
+    {
+        return Err("Unable to restore call window".into());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn popup_position_flags(visible: bool, extended_style: u32) -> Option<u32> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW, WS_EX_TOPMOST,
+    };
+    (!visible || extended_style & WS_EX_TOPMOST == 0)
+        .then_some(SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW)
+}
+
+#[cfg(windows)]
+fn present_call_popup(popup: &WebviewWindow, visible: bool, focus: bool) -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongW, SetWindowPos, GWL_EXSTYLE, HWND_TOPMOST,
+    };
+    // Tauri's show can activate a previously hidden window. Only use it
+    // for a requested initial focus. Its topmost flag is cached by Tao.
+    if focus {
+        popup.show().map_err(|_| "Unable to show call window")?;
+    }
+    let hwnd = popup.hwnd().map_err(|_| "Call window is unavailable")?.0;
+    // SAFETY: Read and update only this live popup on the UI thread. No
+    // renderer-supplied handle is accepted or retained across dispatches.
+    let style = unsafe { GetWindowLongW(hwnd, GWL_EXSTYLE) } as u32;
+    if let Some(flags) = popup_position_flags(visible, style) {
+        if unsafe { SetWindowPos(hwnd, HWND_TOPMOST, 0, 0, 0, 0, flags) } == 0 {
+            return Err("Unable to show call window above other windows".into());
+        }
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+fn restore_call_popup(popup: &WebviewWindow) -> Result<(), String> {
+    popup
+        .unminimize()
+        .map_err(|_| "Unable to restore call window".into())
+}
+
+#[cfg(not(windows))]
+fn present_call_popup(popup: &WebviewWindow, visible: bool, _focus: bool) -> Result<(), String> {
+    if !visible {
+        popup.show().map_err(|_| "Unable to show call window")?;
+    }
+    if !popup
+        .is_always_on_top()
+        .map_err(|_| "Unable to read call window state")?
+    {
+        popup
+            .set_always_on_top(true)
+            .map_err(|_| "Unable to keep call window on top")?;
+    }
+    Ok(())
 }
 
 fn position_call_popup(
@@ -1358,6 +1454,61 @@ mod tests {
 #[cfg(test)]
 mod placement_tests {
     use super::*;
+
+    #[test]
+    fn popup_recovery_only_applies_to_live_unanswered_incoming_calls() {
+        let status = |direction, state| {
+            Some(IncomingCallStatus {
+                call_id: 42,
+                direction,
+                state,
+            })
+        };
+        for state in [CallState::Ringing, CallState::Connecting] {
+            assert!(awaiting_incoming_answer(status(
+                CallDirection::Incoming,
+                state.clone()
+            )));
+            assert!(!awaiting_incoming_answer(status(
+                CallDirection::Outgoing,
+                state
+            )));
+        }
+        for state in [
+            CallState::Connected,
+            CallState::OnHold,
+            CallState::Transferring,
+            CallState::Disconnected,
+        ] {
+            assert!(!awaiting_incoming_answer(status(
+                CallDirection::Incoming,
+                state
+            )));
+        }
+        assert!(!awaiting_incoming_answer(None));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn popup_repairs_visibility_and_topmost_without_activating_or_moving() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOOWNERZORDER, SWP_NOSIZE, SWP_SHOWWINDOW,
+            WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+        };
+        let topmost = WS_EX_TOOLWINDOW | WS_EX_TOPMOST;
+        assert_eq!(popup_position_flags(true, topmost), None);
+        for (visible, style) in [
+            (false, topmost),
+            (false, WS_EX_TOOLWINDOW),
+            (true, WS_EX_TOOLWINDOW),
+        ] {
+            assert_eq!(
+                popup_position_flags(visible, style),
+                Some(SWP_NOACTIVATE | SWP_NOMOVE | SWP_NOSIZE | SWP_NOOWNERZORDER | SWP_SHOWWINDOW)
+            );
+        }
+    }
+
     #[test]
     fn lifecycle_reporting_derives_identity_and_cannot_forge_other_events() {
         let (event, payload) =
