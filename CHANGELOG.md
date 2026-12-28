@@ -17,6 +17,8 @@ verification and rollback precautions.
   card keeps the controls accessible if the separate window cannot open.
 - The title bar shows a compact security indicator with details on hover
   and keyboard focus.
+- The dialer places the number field directly below the account selector.
+  Hover over **Call** to see why a call is unavailable.
 - The title bar shows **Retry** when the SIP server has not confirmed
   disconnection. Removal requests include a zero lifetime for the contact.
   Changing accounts during a status change no longer sends duplicate removals.

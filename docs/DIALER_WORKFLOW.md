@@ -27,9 +27,9 @@ If a window cannot be shown, a recovery card keeps the actions available.
 ## Place a call
 
 1. Add a SIP account in Settings if none exists, then choose it from the account
-   selector. The text below the selector explains whether it is ready. Call is
-   available only when the selected account is enabled, uses supported options,
-   and is Online.
+   selector. Check the status in the title bar. If **Call** is unavailable,
+   hover over it to see why. The selected account must be enabled, use
+   supported options and be Online.
 2. Type a number or use the keypad. Use **Clear number** or Backspace to edit
    it. Press **Call** or Enter to submit. An incoming call takes priority over
    starting another outgoing call.
