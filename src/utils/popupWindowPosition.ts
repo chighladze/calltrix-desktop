@@ -62,6 +62,7 @@ const DEFAULT_POSITIONED_POPUP_RUNTIME: PositionedPopupRuntime = {
 };
 
 const DEFAULT_POPUP_READINESS_TIMEOUT_MS = 3_000;
+const INITIAL_PLACEMENT_RETRY_MS = 250;
 
 export const INCOMING_CALL_POPUP_POSITION_KEYS: PopupPositionKeys = {
   x: "incomingCallX",
@@ -239,34 +240,43 @@ export async function createPositionedPopup({
     failed = true;
     cleanupReadiness();
     console.error(`Failed to prepare ${description}: ${reason}`);
-    // On duplicate-label rejection, close() would target the existing call.
-    if (popup && nativeFailure !== "rejected") {
+    // A rejected or destroyed window no longer owns its label. Closing by
+    // label could dismiss the original window or a replacement.
+    if (popup && !nativeFailure) {
       void popup.close().catch(() => undefined).finally(() => onError?.());
     } else {
       onError?.();
     }
   };
 
-  const reveal = async () => {
-    if (!popup || failed || revealStarted || !nativeCreated || !uiReady) {
-      return;
-    }
-    if (!shouldPresent(false)) { fail("call no longer awaiting answer"); return; }
-    revealStarted = true;
-    cleanupReadiness();
-
+  const place = async (retry: boolean) => {
+    if (!popup || failed) return;
     try {
-      const initialPosition = await runtime.placeCallPopup({
+      const activate = !retry && bringMainToFront;
+      const initialPosition = retry && !shouldPresent(false) ? null : await runtime.placeCallPopup({
         label,
         kind,
         savedPosition: readStoredPopupPosition(positionKeys),
         randomize,
-        focus: kind === "incomingCall" && bringMainToFront,
-        bringMainToFront,
+        focus: kind === "incomingCall" && activate,
+        bringMainToFront: activate,
       });
       if (failed) return;
-      if (!shouldPresent(true)) { await popup.close().catch(() => undefined); return; }
+      if (!shouldPresent(true)) {
+        presentationComplete = true;
+        await popup.close().catch(() => undefined);
+        return;
+      }
       if (initialPosition === null) {
+        if (!retry) {
+          // A monitor or main window may still be settling. Keep this ready
+          // WebView hidden until native placement has checked the layout again.
+          readinessTimer = runtime.setTimer(() => {
+            readinessTimer = null;
+            void place(true);
+          }, INITIAL_PLACEMENT_RETRY_MS);
+          return;
+        }
         // Closing this hidden WebView is the expected inline handoff.
         presentationComplete = true;
         onInline();
@@ -289,6 +299,14 @@ export async function createPositionedPopup({
       await popup.close().catch(() => undefined);
       onError?.();
     }
+  };
+
+  const reveal = () => {
+    if (!popup || failed || revealStarted || !nativeCreated || !uiReady) return;
+    if (!shouldPresent(false)) { fail("call no longer awaiting answer"); return; }
+    revealStarted = true;
+    cleanupReadiness();
+    void place(false);
   };
 
   try {

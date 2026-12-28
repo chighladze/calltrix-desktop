@@ -313,18 +313,67 @@ describe("popup window position persistence", () => {
     });
   });
 
-  it("hands off a call with no free space and closes the hidden window without retrying", async () => {
+  it("reuses the hidden window when a display change briefly prevents placement", async () => {
     const harness = positionedPopupHarness();
     vi.mocked(harness.runtime.placeCallPopup).mockResolvedValueOnce(null);
+    const onReady = vi.fn();
+    const onInline = vi.fn();
+    await createIncomingPopup(harness.runtime, undefined, onReady, undefined, onInline);
+    harness.triggerWindowEvent("tauri://created");
+    harness.triggerReady();
+    await Promise.resolve();
+    expect(harness.runtime.setTimer).toHaveBeenLastCalledWith(expect.any(Function), 250);
+    expect(harness.runtime.placeCallPopup).toHaveBeenCalledOnce();
+    harness.runReadinessTimers();
+    await vi.waitFor(() => expect(onReady).toHaveBeenCalledOnce());
+    expect(harness.runtime.createWindow).toHaveBeenCalledOnce();
+    expect(harness.runtime.placeCallPopup).toHaveBeenCalledTimes(2);
+    expect(harness.runtime.placeCallPopup).toHaveBeenLastCalledWith(expect.objectContaining({
+      label: "incoming-call-42", focus: false, bringMainToFront: false,
+    }));
+    expect(onInline).not.toHaveBeenCalled();
+    expect(harness.popup.close).not.toHaveBeenCalled();
+  });
+
+  it.each(["destroyed", "ended"] as const)("cancels delayed placement when %s", async reason => {
+    const harness = positionedPopupHarness();
+    vi.mocked(harness.runtime.placeCallPopup).mockResolvedValueOnce(null);
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const onError = vi.fn();
+    const onReady = vi.fn();
+    const onInline = vi.fn();
+    let live = true;
+    await createIncomingPopup(harness.runtime, onError, onReady, () => live, onInline);
+    harness.triggerWindowEvent("tauri://created");
+    harness.triggerReady();
+    await Promise.resolve();
+    if (reason === "destroyed") harness.triggerWindowEvent("tauri://destroyed");
+    else live = false;
+    harness.runReadinessTimers();
+    await Promise.resolve();
+    expect(harness.runtime.placeCallPopup).toHaveBeenCalledOnce();
+    expect(onInline).not.toHaveBeenCalled();
+    expect(onReady).not.toHaveBeenCalled();
+    expect(onError).toHaveBeenCalledTimes(reason === "destroyed" ? 1 : 0);
+    expect(harness.popup.close).toHaveBeenCalledTimes(reason === "destroyed" ? 0 : 1);
+  });
+
+  it("hands off a call if the same hidden window still cannot fit after one retry", async () => {
+    const harness = positionedPopupHarness();
+    vi.mocked(harness.runtime.placeCallPopup).mockResolvedValue(null);
     const onError = vi.fn();
     const onReady = vi.fn();
     const onInline = vi.fn();
     await createIncomingPopup(harness.runtime, onError, onReady, undefined, onInline);
     harness.triggerWindowEvent("tauri://created");
     harness.triggerReady();
+    await Promise.resolve();
+    expect(onInline).not.toHaveBeenCalled();
+    harness.runReadinessTimers();
     await vi.waitFor(() => expect(harness.popup.close).toHaveBeenCalledOnce());
     harness.triggerWindowEvent("tauri://destroyed");
 
+    expect(harness.runtime.placeCallPopup).toHaveBeenCalledTimes(2);
     expect(onInline).toHaveBeenCalledOnce();
     expect(harness.popup.show).not.toHaveBeenCalled();
     expect(harness.popup.setFocus).not.toHaveBeenCalled();
@@ -404,7 +453,7 @@ describe("popup window position persistence", () => {
 
     await vi.waitFor(() => {
       expect(onError).toHaveBeenCalledOnce();
-      expect(harness.popup.close).toHaveBeenCalledOnce();
+      expect(harness.popup.close).not.toHaveBeenCalled();
     });
     expect(onReady).not.toHaveBeenCalled();
     expect(harness.runtime.placeCallPopup).not.toHaveBeenCalled();
