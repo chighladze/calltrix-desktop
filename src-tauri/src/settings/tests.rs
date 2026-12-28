@@ -1527,6 +1527,14 @@ fn duplicate_account_ids_cannot_select_or_create_a_shared_legacy_slot() {
 
 #[test]
 fn mixed_accounts_preserve_legacy_readability_and_require_a_matching_credential() {
+    #[derive(serde::Deserialize, serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct LegacyStoredAccount {
+        #[serde(flatten)]
+        account: Account,
+        credential_ref: Option<String>,
+    }
+
     let dir = create_temp_test_dir("calltrix-mixed-profile");
     let manager = SettingsManager::new(&dir).unwrap();
     let mut payload = test_account_payload(Some("synthetic"));
@@ -1535,9 +1543,10 @@ fn mixed_accounts_preserve_legacy_readability_and_require_a_matching_credential(
     let path = manager.accounts_path.clone();
     drop(manager);
     let bytes = std::fs::read(&path).unwrap();
-    let legacy: Vec<Account> = serde_json::from_slice(&bytes).unwrap();
-    assert_eq!(legacy[0].transport, Transport::Tcp);
-    assert!(legacy[0].password.is_empty());
+    let legacy: Vec<LegacyStoredAccount> = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(legacy[0].account.transport, Transport::Tcp);
+    assert!(legacy[0].account.password.is_empty());
+    assert!(legacy[0].credential_ref.is_some());
     let manager = SettingsManager::new(&dir).unwrap();
     let restored = manager
         .account_for_registration(&mixed.id)
@@ -1548,11 +1557,12 @@ fn mixed_accounts_preserve_legacy_readability_and_require_a_matching_credential(
     drop(manager);
     let mut data: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(data[0]["udpForSmallRequests"], true);
-    data[0]
-        .as_object_mut()
-        .unwrap()
-        .remove("udpForSmallRequests");
-    std::fs::write(&path, serde_json::to_vec(&data).unwrap()).unwrap();
+    for transport in [Transport::Udp, Transport::Tls] {
+        data[0]["transport"] = serde_json::to_value(transport).unwrap();
+        assert!(serde_json::from_value::<persistence::StoredAccount>(data[0].clone()).is_err());
+    }
+    // Resaving in v0.1.0 preserves the credential reference but loses the mixed flag.
+    std::fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
     let manager = SettingsManager::new(&dir).unwrap();
     assert!(manager.account_for_registration(&mixed.id).is_err());
     let _ = std::fs::remove_dir_all(dir);
