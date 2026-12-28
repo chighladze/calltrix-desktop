@@ -12,8 +12,8 @@ verification and rollback precautions.
 - New accounts start with UDP and plain RTP on port 5060. Existing accounts
   keep their settings. TCP and size-based UDP + TCP join the two TLS options.
   Only TLS + SRTP protects both signaling and audio to the provider.
-- Incoming calls open in a separate window even when the main window is
-  maximized. The dialer no longer duplicates incoming actions. A recovery
+- Incoming calls use a new ringtone and a separate window that stays above
+  other apps while ringing. The dialer no longer duplicates incoming actions. A recovery
   card keeps the controls accessible if the separate window cannot open.
 - The title bar shows a compact security indicator with details on hover
   and keyboard focus.

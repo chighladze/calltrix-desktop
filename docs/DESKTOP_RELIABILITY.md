@@ -111,6 +111,17 @@ beside the visible Calltrix window when a monitor has room. If necessary
 it can overlap the main window, including when maximized. It stays inside
 the work area and avoids other call windows. Only the first reveal requests
 focus, and only if **Bring to Front on Incoming Call** is enabled.
+
+On Windows, the ringing card stays above ordinary windows. Recovery checks
+restore it if Windows hides or minimizes it or removes its topmost status.
+These checks do not request keyboard focus. Opening the transfer keypad
+keeps the same window alive. The card closes when the call is answered,
+declined or redirected, or when the caller hangs up.
+
+The main window matches each WebView label to its parent window label.
+One incomplete list or temporary placement failure cannot replace an open
+card. Two consecutive checks must confirm a missing window before a retry,
+or an unusable layout before the controls move into the main window.
 After a reload, the main window
 reuses a surviving incoming card and rechecks its position. Moving, resizing
 or restoring the main window also triggers a position check. While Answer is
