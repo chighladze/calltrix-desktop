@@ -8,7 +8,7 @@ Calltrix is a desktop SIP softphone built with:
 
 The `0.1` release boundary is Windows-first. The candidate adds experimental
 IPv4 SIP over TLS with required SDES-SRTP or explicit plain RTP alongside
-UDP SIP with plain RTP. Audio remains G.711. [Proposed ADR-0007](adr/0007-tls-sdes-srtp.md)
+UDP, TCP and mixed UDP + TCP with plain RTP. Audio remains G.711. [Proposed ADR-0007](adr/0007-tls-sdes-srtp.md)
 describes the change to [ADR-0001](adr/0001-windows-first-alpha-capabilities.md).
 Approval and real PBX evidence remain pending.
 
@@ -36,9 +36,9 @@ Approval and real PBX evidence remain pending.
   [ADR-0003](adr/0003-single-instance-desktop-lifecycle.md).
 - Account lifecycle commands serialize changes. Switching accounts normally
   requires a matching response confirming removal of the previous binding.
-  If the TLS connection closes before confirmation, the backend keeps the
+  If the registration's TCP or TLS connection closes before confirmation, the backend keeps the
   binding identity and expiry in memory. Until expiry, only the same account
-  can reconnect over TLS with its original registrar, port and SIP identity.
+  can reconnect with its original transport, registrar, port and SIP identity.
 - Settings patches are merged, normalized, persisted, and published while holding one write lock.
 - Account-list writes clear passwords from JSON, sync a same-directory temporary
   file, atomically replace `accounts.json`, and publish the new in-memory list
@@ -65,7 +65,7 @@ Approval and real PBX evidence remain pending.
 - The account editor exposes connection security, account label, registrar
   host and port, SIP username/domain, authentication username, password,
   display name, dialing prefix, REGISTER refresh, keep-alive and registration
-  eligibility. Future proxy, cleartext TCP, ICE/STUN, presence,
+  eligibility. Future proxy, ICE/STUN, presence,
   dial-plan, caller-privacy, address-rewrite, voicemail/MWI, and session-timer
   fields remain fail-closed and are not presented as working controls.
 - Dialing prefix, registration refresh, and keep-alive are stored independently
@@ -100,12 +100,22 @@ onto the existing per-account `transport` and `srtp` fields.
 `capabilities.rs` rejects unsupported combinations. The legacy global
 `enableSrtp` switch cannot enable media encryption.
 
-- `sip/wire.rs` owns the UDP socket and bounded TLS connections. It verifies
-  the configured server name with platform trust. A generation-specific
-  token identifies each TLS connection internally. Responses, dialog
+- The editor starts new accounts on UDP. Mixed mode uses `udpTcp` in IPC.
+  On disk it uses `tcp` with `udpForSmallRequests: true` so v0.1.0 can parse
+  the account list and block the unsupported account. The settings layer
+  restores mixed mode before credential lookup. Each mode has a distinct
+  credential binding.
+- `sip/wire.rs` owns the UDP socket and bounded TCP and TLS connections.
+  TLS verifies the configured server name with platform trust. A protocol
+  and generation token identifies each connection internally. Responses, dialog
   requests and authentication stay on that connection. A reconnect cannot
   take over its transactions. A successful enqueue precedes the asynchronous
-  TLS write and does not guarantee delivery.
+  stream write and does not guarantee delivery.
+- For mixed mode, the initial serialized REGISTER, INVITE or MESSAGE
+  selects TCP above 1,300 bytes. A stream registration keeps all requests
+  on its original stream. A UDP registration may own one additional TCP
+  connection to its resolved endpoint. Losing that stream ends only the
+  calls and pending requests on it. No inbound TCP listener is opened.
 - `sip/sdes.rs` checks media profiles, crypto tags and directional key
   material before installing SRTP. The codec parser receives a projection
   without SDES attributes. Secure calls wait for a final answer.
@@ -113,7 +123,7 @@ onto the existing per-account `transport` and `srtp` fields.
   callbacks. It enforces authentication and replay checks before RTP
   source learning or playout. Hold and resume preserve the contexts.
 - The optional `mediaSecurity` field on active calls and call-state events
-  reports `tlsSrtp`, `tlsRtp` or `udpRtp` using runtime evidence. A missing
+  reports `tlsSrtp`, `tlsRtp`, `tcpRtp` or `udpRtp` using runtime evidence. A missing
   value cannot establish protection. Only installed SRTP on a connected
   call can set the existing `isEncrypted` flag.
 
@@ -152,7 +162,7 @@ remain separate work. See the [dialer workflow](DIALER_WORKFLOW.md).
   failed row and retains its delivery ID. A late local send result cannot
   overwrite a delivery event. Recovery never resends text automatically.
 - Incoming alpha SIP requests must target an active registered AOR or its
-  Contact and arrive on that TLS connection or from the resolved UDP
+  Contact and arrive on an owned TCP or TLS connection or from the resolved UDP
   registrar IP, according to the account transport. Existing
   dialog termination retains exact peer/dialog checks after unregister. Separate
   inbound SBCs require a future explicit trust configuration.

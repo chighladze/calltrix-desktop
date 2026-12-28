@@ -70,8 +70,11 @@ sensitive conversations, messages and PINs in every mode.
 - **TLS only** protects SIP traffic, including MESSAGE text and SIP INFO
   digits on the connection to the server. Anyone who can observe the
   plain RTP stream can hear the audio.
-- **UDP + RTP** exposes signaling, messages, digits and audio on the
-  network. Source address checks cannot prevent impersonation.
+- **UDP + RTP**, **TCP + RTP** and **UDP + TCP** expose signaling, messages,
+  digits and audio on the network. TCP does not authenticate the server.
+  Source address checks cannot prevent impersonation. New accounts start
+  with UDP on port 5060. Select TLS + SRTP when the provider supports it.
+  Existing accounts retain their saved mode.
 
 The account setting determines which mode Calltrix requests. There is
 no automatic downgrade after a certificate or media negotiation failure.
