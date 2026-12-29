@@ -108,6 +108,8 @@ describe("SIP disconnection evidence", () => {
     });
     expect(detail()).toContain("SIP 403");
     store.applyRegistrationEvent("a", "unregistered", "");
+    expect(store.getStatus("a")).toBe("unregistered");
+    expect(getRegistrationStatusAction(store.getStatus("a"))).toBe("go-online");
     expect(detail()).toBeUndefined();
     store.applyRegistrationEvent("a", "unregisterFailed", "SIP 503");
     store.setAccounts([]);
@@ -119,14 +121,17 @@ describe("SIP disconnection evidence", () => {
   it("displays only known failure messages or a complete numeric SIP response", () => {
     const store = useAccountStore.getState();
     const detail = () => useAccountStore.getState().unregisterFailureMessages.get("a");
-    for (const raw of ["SIP 403 private detail", "private SIP 503", "SIP 200", "SIP 700", "Auth challenge missing: secret"]) {
+    for (const raw of [
+      "SIP 403 private detail", "private SIP 503", "SIP 200", "SIP 700", "Auth challenge missing: secret",
+      "Registrar did not confirm removal of this binding",
+    ]) {
       store.applyRegistrationEvent("a", "unregistering", "");
       store.applyRegistrationEvent("a", "unregisterFailed", raw);
       expect(store.getStatus("a")).toBe("unregisterFailed");
       expect(detail()).toBeUndefined();
     }
-    store.applyRegistrationEvent("a", "unregisterFailed", "Registrar did not confirm removal of this binding");
-    expect(detail()).toContain("still lists");
+    store.applyRegistrationEvent("a", "unregisterFailed", "Unregister was rejected");
+    expect(detail()).toContain("rejected");
     store.applyRegistrationEvent("a", "unregisterFailed", "private detail from another attempt");
     expect(detail()).toBeUndefined();
     store.applyRegistrationEvent("a", "unregistering", "");

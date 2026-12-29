@@ -4,6 +4,13 @@ All notable changes to this project will be documented in this file.
 
 The format is based on Keep a Changelog and this project follows Semantic Versioning.
 
+## [Unreleased]
+
+### Changed
+- Calltrix now shows **Offline** as soon as the SIP server replies `200 OK`
+  to the disconnection request, even if the reply still lists this device.
+  Calltrix no longer sends a second request to check the contact list.
+
 ## [0.1.1] — Windows x64 public alpha
 
 See the [v0.1.1 release notes](docs/releases/v0.1.1.md) for package

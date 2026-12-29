@@ -235,7 +235,6 @@ mod tests {
             via_branch: "z9hG4bK-synthetic".to_string(),
             server_addr: Some("127.0.0.1:5060".parse().unwrap()),
             pending_unregister,
-            querying_removal: false,
             unregister_failed: false,
             binding_uncertain: false,
             unregister_confirmation: None,

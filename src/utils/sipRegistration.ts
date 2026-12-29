@@ -52,8 +52,6 @@ export function unregisterFailureMessage(message?: string): string | undefined {
   switch (message) {
     case "Unregister was not confirmed before timeout":
       return "Timed out waiting for the SIP server to confirm disconnection.";
-    case "Registrar did not confirm removal of this binding":
-      return "The SIP server still lists this account's contact.";
     case "Auth challenge missing":
     case "Failed to compute digest":
       return "Calltrix could not complete SIP authentication for disconnection.";

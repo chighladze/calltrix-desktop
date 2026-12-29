@@ -26,7 +26,6 @@ const INITIAL_REGISTER_SEND_TIMEOUT: Duration = Duration::from_secs(5);
 const REGISTER_TRANSACTION_TIMEOUT: Duration = Duration::from_secs(32);
 const REGISTER_T1: Duration = Duration::from_millis(500);
 const REGISTER_T2: Duration = Duration::from_secs(4);
-const REMOVAL_VERIFY_DELAY: Duration = Duration::from_millis(500);
 const REGISTER_SEND_ERROR: &str = "Could not send SIP REGISTER datagram";
 const PREVIOUS_ACCOUNT_NOT_OFFLINE: &str =
     "Previous SIP account disconnection was not confirmed. Check its status and try again.";
@@ -45,12 +44,10 @@ pub(super) struct RegistrationContext {
     /// The one auxiliary flow for large requests from a UDP-bound mixed account.
     pub(super) mixed_tcp: Option<SocketAddr>,
     pub(super) pending_unregister: bool,
-    /// The single read-only binding query following a still-listed removal.
-    pub(super) querying_removal: bool,
     pub(super) unregister_failed: bool,
     /// A normal REGISTER failed locally but the registrar may still own a binding.
     pub(super) binding_uncertain: bool,
-    // Only a correlated removal or readback confirming absence sets this to
+    // Only the correlated 200 OK for the Expires: 0 transaction sets this to
     // true. Losing/replacing a context must not release a waiting handover.
     pub(super) unregister_confirmation: Option<watch::Sender<bool>>,
     pub(super) registration_started_at: Option<Instant>,
@@ -447,7 +444,7 @@ async fn run_re_registration_timer(
             &via_branch,
             cseq,
             destination,
-            Some(refresh),
+            refresh,
             None,
         );
         true
@@ -734,102 +731,6 @@ fn normalized_registration_headers(msg: &str) -> Cow<'_, str> {
     Cow::Owned(unfolded)
 }
 
-#[cfg(test)]
-fn removal_leaves_contact_listed(msg: &str, username: &str, host: &str, port: u16) -> bool {
-    removal_leaves_contact_listed_on(msg, username, host, port, None)
-}
-
-fn removal_leaves_contact_listed_on(
-    msg: &str,
-    username: &str,
-    host: &str,
-    port: u16,
-    transport: Option<&str>,
-) -> bool {
-    let headers = normalized_registration_headers(msg);
-    let global_expiry = extract_single_header(&headers, "Expires");
-    let mut contacts = registration_contacts(&headers);
-    contacts.any(|contact| {
-        let mut fields = split_sip_header_value(contact, ';').into_iter();
-        let address = fields.next().unwrap_or_default();
-        let uri = address
-            .strip_suffix('>')
-            .and_then(|name_addr| name_addr.rsplit_once('<'))
-            .map_or(address, |(_, uri)| uri);
-        // Wildcards, empty entries and malformed contacts cannot establish
-        // absence. Distinct, well-formed bindings may belong to other devices.
-        if !valid_binding_contact(contact, uri) {
-            return true;
-        }
-        if !matches_advertised_contact_on(uri, username, host, port, transport) {
-            return false;
-        }
-        let mut expiries = fields.filter_map(|parameter| {
-            let (name, value) = parameter.split_once('=').unwrap_or((parameter, ""));
-            name.trim()
-                .eq_ignore_ascii_case("expires")
-                .then_some(value.trim())
-        });
-        let expiry = expiries.next().or(global_expiry);
-        // An entry without an unambiguous zero lifetime can still route calls.
-        expiries.next().is_some()
-            || !expiry.is_some_and(|value| !value.is_empty() && value.bytes().all(|b| b == b'0'))
-    })
-}
-
-fn valid_binding_contact(contact: &str, uri: &str) -> bool {
-    // Reuse the name-addr parser's quote and bracket checks before treating
-    // a nonmatching URI as another device's binding.
-    if super::parsing::validated_tag(contact).is_err() || uri.contains(['<', '>', '"', ' ', '\t']) {
-        return false;
-    }
-    let Some((scheme, target)) = uri.split_once(':') else {
-        return false;
-    };
-    if !(scheme.eq_ignore_ascii_case("sip") || scheme.eq_ignore_ascii_case("sips")) {
-        return false;
-    }
-    let location = match target.split_once('@') {
-        Some(("", _)) => return false,
-        Some((_, location)) => location,
-        None => target,
-    };
-    let mut fields = location.split('?').next().unwrap_or_default().split(';');
-    let authority = fields.next().unwrap_or_default();
-    let host = if let Some((host, port)) = authority.rsplit_once(':') {
-        if !port.bytes().all(|b| b.is_ascii_digit()) || !port.parse::<u16>().is_ok_and(|p| p > 0) {
-            return false;
-        }
-        host
-    } else {
-        authority
-    };
-    if host.is_empty()
-        || !host
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b".-".contains(&b))
-    {
-        return false;
-    }
-    let mut seen_transport = false;
-    for field in fields {
-        let (name, value) = field.split_once('=').unwrap_or((field, ""));
-        if name.is_empty() {
-            return false;
-        }
-        if unescape_uri_unreserved(name).eq_ignore_ascii_case("transport") {
-            if seen_transport
-                || value.is_empty()
-                || !value.bytes().all(super::parsing::is_sip_token_byte)
-            {
-                return false;
-            }
-            seen_transport = true;
-        }
-    }
-    true
-}
-
 fn split_sip_header_value(value: &str, separator: char) -> Vec<&str> {
     let mut values = Vec::new();
     let mut start = 0usize;
@@ -1006,7 +907,7 @@ impl SipEngine {
             &local_tag,
             &via_branch,
             cseq,
-            Some(account.register_refresh),
+            account.register_refresh,
             None,
         );
         let tls = account.transport == Transport::Tls;
@@ -1080,7 +981,6 @@ impl SipEngine {
                     server_addr: Some(resolved),
                     mixed_tcp: None,
                     pending_unregister: false,
-                    querying_removal: false,
                     unregister_failed: false,
                     binding_uncertain: false,
                     unregister_confirmation: None,
@@ -1162,15 +1062,8 @@ impl SipEngine {
                 );
                 return Err("Could not cancel SIP registration".to_string());
             };
-            let unregister_request = self.build_register_msg(
-                &account,
-                &call_id,
-                &local_tag,
-                &via_branch,
-                cseq,
-                Some(0),
-                None,
-            );
+            let unregister_request =
+                self.build_register_msg(&account, &call_id, &local_tag, &via_branch, cseq, 0, None);
             if let Err(error) = self
                 .send_initial_register_msg(&unregister_request, server_addr)
                 .await
@@ -1228,7 +1121,6 @@ impl SipEngine {
             return confirmation;
         }
 
-        ctx.querying_removal = false;
         cancel_refresh_timer(ctx);
         if !ctx.registered
             && !ctx.pending_unregister
@@ -1264,7 +1156,7 @@ impl SipEngine {
             &ctx.via_branch,
             ctx.cseq,
             server_addr,
-            Some(0),
+            0,
             None,
         );
         confirmation
@@ -1278,11 +1170,10 @@ impl SipEngine {
     }
 
     async fn wait_for_unregister(mut confirmation: watch::Receiver<bool>) -> Result<(), String> {
-        // Both removal and its optional query have a Timer F and up to two
-        // authentication retries. Cancellation can also wait for the first send.
+        // Allow cancellation during the first send, then Timer F for the
+        // removal and up to two authentication retries.
         let timeout = INITIAL_REGISTER_SEND_TIMEOUT
-            + REGISTER_TRANSACTION_TIMEOUT * 6
-            + REMOVAL_VERIFY_DELAY
+            + REGISTER_TRANSACTION_TIMEOUT * 3
             + Duration::from_secs(1);
         let result =
             tokio::time::timeout(timeout, confirmation.wait_for(|confirmed| *confirmed)).await;
@@ -1344,7 +1235,7 @@ impl SipEngine {
         local_tag: &str,
         branch: &str,
         cseq: u32,
-        expires: Option<u32>,
+        expires: u32,
         auth_header: Option<(&str, RegisterAuthHeader)>,
     ) -> String {
         let ip = self.contact_ip();
@@ -1357,14 +1248,7 @@ impl SipEngine {
         };
 
         let auth_line = register_auth_line(auth_header);
-        // RFC 3261 §10.2.3: a REGISTER without Contact reads the bindings.
-        // Never send a lifetime or a wildcard for a read-only query.
-        let binding_headers = if let Some(expires) = expires {
-            let contact_expiry = if expires == 0 { ";expires=0" } else { "" };
-            format!("Contact: <sip:{user}@{ip}:{port}>{contact_expiry}\r\n{auth_line}Expires: {expires}\r\n")
-        } else {
-            auth_line
-        };
+        let contact_expiry = if expires == 0 { ";expires=0" } else { "" };
 
         format!(
             "REGISTER sip:{domain} SIP/2.0\r\n\
@@ -1374,7 +1258,9 @@ impl SipEngine {
              To: <sip:{user}@{domain}>\r\n\
              Call-ID: {call_id}\r\n\
              CSeq: {cseq} REGISTER\r\n\
-             {binding_headers}\
+             Contact: <sip:{user}@{ip}:{port}>{contact_expiry}\r\n\
+             {auth_line}\
+             Expires: {expires}\r\n\
              Allow: INVITE, ACK, CANCEL, BYE, MESSAGE, OPTIONS\r\n\
              User-Agent: {USER_AGENT}\r\n\
                Content-Length: 0\r\n\r\n",
@@ -1390,7 +1276,7 @@ impl SipEngine {
         branch: &str,
         cseq: u32,
         server_addr: SocketAddr,
-        expires: Option<u32>,
+        expires: u32,
         auth_header: Option<(&str, RegisterAuthHeader)>,
     ) {
         let Some(socket) = &self.socket else { return };
@@ -1570,42 +1456,8 @@ impl SipEngine {
         match status {
             200 => {
                 if is_unregister {
-                    let (username, querying_removal) = {
-                        let registrations = self.registered_accounts.read();
-                        let Some(context) = registrations
-                            .get(&transaction.account_id)
-                            .filter(|context| registration_context_matches(context, &transaction))
-                        else {
-                            return;
-                        };
-                        (context.account.username.clone(), context.querying_removal)
-                    };
-                    let (host, port) = self.signaling_contact(src);
-                    if removal_leaves_contact_listed_on(
-                        msg,
-                        &username,
-                        &host,
-                        port,
-                        Some(stream_transport(src).unwrap_or("udp")),
-                    ) {
-                        if !querying_removal {
-                            self.verify_removal_after_delay(transaction);
-                            return;
-                        }
-                        if fail_registration_transaction(
-                            &mut self.registered_accounts.write(),
-                            &transaction,
-                        )
-                        .is_some()
-                        {
-                            self.emit_reg_status(
-                                &transaction.account_id,
-                                "unregisterFailed",
-                                "Registrar did not confirm removal of this binding",
-                            );
-                        }
-                        return;
-                    }
+                    // Some registrars echo the old Contact and lifetime on removal.
+                    // The matched 200 OK confirms the Expires: 0 transaction.
                     let removed = remove_registration_transaction(
                         &mut self.registered_accounts.write(),
                         &transaction,
@@ -1768,7 +1620,7 @@ impl SipEngine {
                             &via_branch,
                             cseq,
                             addr,
-                            Some(min),
+                            min,
                             None,
                         );
                     }
@@ -1803,48 +1655,6 @@ impl SipEngine {
                 }
             }
         }
-    }
-
-    fn verify_removal_after_delay(self: &Arc<Self>, transaction: RegisterTransactionKey) {
-        // Some registrars echo the previous binding before removal propagates.
-        // The completed transaction suppresses duplicate replies during this
-        // delay. Keep admission closed and preserve the original waiters.
-        let engine = Arc::downgrade(self);
-        tauri::async_runtime::spawn(async move {
-            tokio::time::sleep(REMOVAL_VERIFY_DELAY).await;
-            let Some(engine) = engine.upgrade() else {
-                return;
-            };
-            let mut registrations = engine.registered_accounts.write();
-            let Some(ctx) = registrations.get_mut(&transaction.account_id) else {
-                return;
-            };
-            if !engine.running.load(Ordering::Acquire)
-                || !registration_context_matches(ctx, &transaction)
-                || !ctx.pending_unregister
-                || ctx.unregister_failed
-                || ctx.querying_removal
-                || ctx.last_completed_cseq != Some(transaction.cseq)
-            {
-                return;
-            }
-            let Some(destination) = ctx.server_addr else {
-                return;
-            };
-            ctx.querying_removal = true;
-            ctx.auth_attempts = 0;
-            begin_next_register_transaction(ctx);
-            engine.send_register_msg(
-                &ctx.account,
-                &ctx.call_id_header,
-                &ctx.local_tag,
-                &ctx.via_branch,
-                ctx.cseq,
-                destination,
-                None,
-                None,
-            );
-        });
     }
 
     fn handle_register_auth_challenge(
@@ -1882,12 +1692,10 @@ impl SipEngine {
                 ctx.via_branch.clone(),
                 ctx.cseq,
                 ctx.server_addr,
-                if ctx.querying_removal {
-                    None
-                } else if ctx.pending_unregister {
-                    Some(0)
+                if ctx.pending_unregister {
+                    0
                 } else {
-                    Some(ctx.requested_register_expiry_secs)
+                    ctx.requested_register_expiry_secs
                 },
             )
         };
@@ -2072,21 +1880,8 @@ mod tests {
         format!("SIP/2.0 {status} Synthetic\r\n{headers}Content-Length: 0\r\n\r\n")
     }
 
-    fn assert_binding_query(previous: &str, query: &str) {
-        assert!(extract_header(query, "Contact").is_none());
-        assert!(extract_header(query, "Expires").is_none());
-        for header in ["Call-ID", "From", "To"] {
-            assert!(extract_header(query, header) == extract_header(previous, header));
-        }
-        assert_eq!(
-            response_cseq(query, "REGISTER").unwrap(),
-            response_cseq(previous, "REGISTER").unwrap() + 1
-        );
-        assert!(extract_header(query, "Via") != extract_header(previous, "Via"));
-    }
-
     #[tokio::test]
-    async fn removal_readback_authenticates_without_mutating_any_binding() {
+    async fn authenticated_unregister_ok_completes_all_waiters_without_a_binding_query() {
         let peer = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let registrar = peer.local_addr().unwrap();
         let mut engine = SipEngine::without_transport_for_test();
@@ -2094,8 +1889,8 @@ mod tests {
         socket.writable().await.unwrap();
         engine.socket = Some(Arc::new(socket.into()));
         let engine = Arc::new(engine);
-        for (challenge, zero_contact) in [(401, false), (407, true)] {
-            let mut ctx = provisional_context("read-back", "original");
+        for (challenge, expiry) in [(401, ""), (407, ";expires=300")] {
+            let mut ctx = provisional_context("authenticated-removal", "original");
             ctx.registered = true;
             ctx.server_addr = Some(registrar);
             engine
@@ -2107,88 +1902,48 @@ mod tests {
             let binding = extract_header(&removal, "Contact")
                 .unwrap()
                 .trim_end_matches(";expires=0");
-            let listed = registrar_reply(&removal, 200).replace(
-                "Content-Length:",
-                &format!("m: {binding}\r\nContent-Length:"),
-            );
-            engine.handle_register_response(&listed, 200, registrar);
-            engine.handle_register_response(&listed, 200, registrar);
             let joined = engine.start_unregister("account-1").unwrap();
-            let (query, source) = receive_register(&peer).await;
-            assert_eq!(client, source);
-            assert_binding_query(&removal, &query);
             assert!(engine.registered_account_id().is_none());
             let (header, auth) = if challenge == 401 {
                 ("WWW-Authenticate", "Authorization")
             } else {
                 ("Proxy-Authenticate", "Proxy-Authorization")
             };
-            let challenge_reply = registrar_reply(&query, challenge).replace(
+            let challenge_reply = registrar_reply(&removal, challenge).replace(
                 "Content-Length:",
                 &format!(
                     "{header}: Digest realm=\"test.invalid\", nonce=\"fixture\"\r\nContent-Length:"
                 ),
             );
             engine.handle_register_response(&challenge_reply, challenge, registrar);
-            let (retry, _) = receive_register(&peer).await;
-            assert_binding_query(&query, &retry);
-            assert!(extract_header(&retry, auth).is_some());
-            for stale in [&removal, &query] {
-                engine.handle_register_response(&registrar_reply(stale, 200), 200, registrar);
+            let (retry, source) = receive_register(&peer).await;
+            assert_eq!(client, source);
+            assert_eq!(extract_header(&retry, "Expires"), Some("0"));
+            for name in ["Call-ID", "From", "To", "Contact"] {
+                assert!(extract_header(&retry, name) == extract_header(&removal, name));
             }
+            assert_eq!(
+                response_cseq(&retry, "REGISTER").unwrap(),
+                response_cseq(&removal, "REGISTER").unwrap() + 1
+            );
+            assert!(extract_header(&retry, "Via") != extract_header(&removal, "Via"));
+            assert!(extract_header(&retry, auth).is_some());
+            engine.handle_register_response(&registrar_reply(&removal, 200), 200, registrar);
             engine.handle_register_response(
                 &registrar_reply(&retry, 200),
                 200,
                 "192.0.2.8:5060".parse().unwrap(),
             );
             assert!(!*waiting.borrow() && !*joined.borrow());
-            let mut confirmed = registrar_reply(&retry, 200);
-            if zero_contact {
-                confirmed = confirmed.replace(
-                    "Content-Length:",
-                    &format!("Contact: {binding};expires=0\r\nContent-Length:"),
-                );
-            }
+            let confirmed = registrar_reply(&retry, 200).replace(
+                "Content-Length:",
+                &format!("m: {binding}{expiry}\r\nContent-Length:"),
+            );
             engine.handle_register_response(&confirmed, 200, registrar);
             assert!(*waiting.borrow() && *joined.borrow());
             assert!(engine.registered_accounts.read().is_empty());
         }
         engine.stop();
-    }
-
-    #[tokio::test]
-    async fn shutdown_cancels_delayed_removal_readback() {
-        let peer = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        let mut engine = SipEngine::without_transport_for_test();
-        let socket = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
-        socket.writable().await.unwrap();
-        engine.socket = Some(Arc::new(socket.into()));
-        let mut ctx = provisional_context("cancel-readback", "original");
-        ctx.registered = true;
-        ctx.server_addr = Some(peer.local_addr().unwrap());
-        engine
-            .registered_accounts
-            .write()
-            .insert("account-1".into(), ctx);
-        let engine = Arc::new(engine);
-        let waiting = engine.start_unregister("account-1").unwrap();
-        let (removal, _) = receive_register(&peer).await;
-        let binding = extract_header(&removal, "Contact")
-            .unwrap()
-            .trim_end_matches(";expires=0");
-        let response = registrar_reply(&removal, 200).replace(
-            "Content-Length:",
-            &format!("Contact: {binding};expires=60\r\nContent-Length:"),
-        );
-        engine.handle_register_response(&response, 200, peer.local_addr().unwrap());
-        engine.stop();
-        assert!(SipEngine::wait_for_unregister(waiting).await.is_err());
-        assert!(tokio::time::timeout(
-            super::REMOVAL_VERIFY_DELAY + Duration::from_millis(100),
-            peer.recv_from(&mut [0; 1024]),
-        )
-        .await
-        .is_err());
     }
 
     #[tokio::test]
@@ -2237,7 +1992,7 @@ mod tests {
             panic!("event stream closed before registration");
         }).await.unwrap();
 
-        for (final_status, still_bound) in [(503, false), (200, true), (200, false)] {
+        for final_status in [503, 200] {
             let (result, ()) = tokio::join!(
                 start_account_runtime(&engine, &target, &shutting_down),
                 async {
@@ -2255,7 +2010,7 @@ mod tests {
                         .send_to(registrar_reply(&removal, 100).as_bytes(), source)
                         .await
                         .unwrap();
-                    let final_request = if final_status == 200 && !still_bound {
+                    let final_request = if final_status == 200 {
                         let challenge = registrar_reply(&removal, 401).replace(
                             "Content-Length: 0",
                             "WWW-Authenticate: Digest realm=\"test.invalid\", nonce=\"fixture\"\r\nContent-Length: 0",
@@ -2296,14 +2051,10 @@ mod tests {
                         .is_err(),
                         "target registrar received a premature REGISTER"
                     );
-                    let contact = if still_bound {
-                        extract_header(&final_request, "Contact")
-                            .unwrap()
-                            .trim_end_matches(";expires=0")
-                            .replace('>', ";x-pbx=1>")
-                    } else {
-                        "<sip:1001@192.0.2.10:7777>".to_owned()
-                    };
+                    let contact = extract_header(&final_request, "Contact")
+                        .unwrap()
+                        .trim_end_matches(";expires=0")
+                        .replace('>', ";x-pbx=1>");
                     let response = registrar_reply(&final_request, final_status).replace(
                         "Content-Length:",
                         &format!("Contact: {contact};expires=300\r\nContent-Length:"),
@@ -2312,22 +2063,9 @@ mod tests {
                         .send_to(response.as_bytes(), source)
                         .await
                         .unwrap();
-                    if still_bound {
-                        let (query, _) = receive_register(&old_registrar).await;
-                        assert_binding_query(&final_request, &query);
-                        assert!(new_registrar.try_recv_from(&mut bytes).is_err());
-                        let still_listed = registrar_reply(&query, 200).replace(
-                            "Content-Length:",
-                            &format!("Contact: {contact};expires=300\r\nContent-Length:"),
-                        );
-                        old_registrar
-                            .send_to(still_listed.as_bytes(), source)
-                            .await
-                            .unwrap();
-                    }
                 }
             );
-            if final_status == 503 || still_bound {
+            if final_status == 503 {
                 assert_eq!(result, Err(super::PREVIOUS_ACCOUNT_NOT_OFFLINE.into()));
                 assert!(matches!(
                     engine.get_registration_status(&old.id),
@@ -2600,7 +2338,6 @@ mod tests {
             via_branch: via_branch.to_string(),
             server_addr: Some("127.0.0.1:5060".parse().unwrap()),
             pending_unregister: false,
-            querying_removal: false,
             unregister_failed: false,
             binding_uncertain: false,
             unregister_confirmation: None,
@@ -3276,20 +3013,10 @@ Expires: 120\r\nContent-Length: 0\r\n\r\n"
             super::response_registration_expires_on(msg, "1001", 60, ("127.0.0.1", 55112, "tls")),
             300
         );
-        assert!(super::removal_leaves_contact_listed_on(
-            msg,
-            "1001",
-            "127.0.0.1",
-            55111,
-            Some("tls")
-        ));
-        assert!(!super::removal_leaves_contact_listed_on(
-            msg,
-            "1001",
-            "127.0.0.1",
-            55111,
-            None
-        ));
+        assert_eq!(
+            super::response_registration_expires_on(msg, "1001", 60, ("127.0.0.1", 55111, "udp")),
+            300
+        );
     }
 
     #[test]
@@ -3360,34 +3087,20 @@ Expires: 300\r\nContent-Length: 0\r\n\r\n";
     }
 
     #[test]
-    fn removal_recognizes_the_advertised_contact_using_sip_uri_comparison() {
-        for (contact, listed) in [
-            ("<SIP:Agent@192.0.2.5:5062>;Expires = 10", true),
-            ("<sip:%41gent@192.0.2.5:5062;x-pbx=1;lr>;expires=10", true),
-            (
-                r#""Line <Sales>" <sip:Agent@192.0.2.5:5062;x-pbx=1>;expires=10"#,
-                true,
-            ),
-            (
-                "<sip:Agent@192.0.2.5:5062>;expires=0, <sip:Agent@192.0.2.6:5062>;expires=10",
-                false,
-            ),
-            (
-                "<sip:other@192.0.2.6:5062>;expires=60,\r\n\t<sip:Agent@192.0.2.5:5062;x-pbx=1>;\r\n expires=300",
-                true,
-            ),
-            ("<sip:agent@192.0.2.5:5062>;expires=10", false),
-            ("<sip:%61gent@192.0.2.5:5062>;expires=10", false),
-            ("<sip:Agent@192.0.2.5:5060>;expires=10", false),
-            ("<sip:Agent@192.0.2.5>;expires=10", false),
-            ("<sips:Agent@192.0.2.5:5062>;expires=10", false),
-            ("<sip:Agent@192.0.2.5:5062?Subject=call>;expires=10", false),
+    fn registration_recognizes_the_advertised_contact_using_sip_uri_comparison() {
+        for (uri, matches) in [
+            ("SIP:Agent@192.0.2.5:5062", true),
+            ("sip:%41gent@192.0.2.5:5062;x-pbx=1;lr", true),
+            ("sip:agent@192.0.2.5:5062", false),
+            ("sip:%61gent@192.0.2.5:5062", false),
+            ("sip:Agent@192.0.2.5:5060", false),
+            ("sip:Agent@192.0.2.5", false),
+            ("sips:Agent@192.0.2.5:5062", false),
+            ("sip:Agent@192.0.2.5:5062?Subject=call", false),
         ] {
-            let response = format!("SIP/2.0 200 OK\r\nm: {contact}\r\nExpires: 99\r\n\r\n");
             assert_eq!(
-                super::removal_leaves_contact_listed(&response, "Agent", "192.0.2.5", 5062),
-                listed,
-                "{contact}"
+                super::matches_advertised_contact(uri, "Agent", "192.0.2.5", 5062),
+                matches
             );
         }
         for parameter in [
@@ -3420,83 +3133,63 @@ Expires: 300\r\nContent-Length: 0\r\n\r\n";
     }
 
     #[test]
-    fn removal_readback_cannot_confirm_ambiguous_or_retained_bindings() {
-        let contact = "<sip:Agent@192.0.2.5:5062;transport=udp>";
-        for value in [
-            "*".to_owned(),
-            String::new(),
-            "malformed".to_owned(),
-            "<sip:Agent@192.0.2.5:5062".to_owned(),
-            "<sip:Agent@192.0.2.5:bad>;expires=300".to_owned(),
-            "<sip:Agent@192.0.2.5:5062;transport=udp;transport=udp>;expires=300".to_owned(),
-            "<sip:Agent@192.0.2.5:5062> <sip:Other@192.0.2.7:5062>;expires=300".to_owned(),
-            contact.to_owned(),
-            format!("{contact};expires=0;expires=20"),
-            format!("{contact};expires=0, {contact};expires=20"),
-            format!("{contact};expires=0;note=\"unfinished, {contact};expires=60"),
-            format!("{contact};expires=0\r\nm : {contact};expires=20"),
-        ] {
-            let response = format!("SIP/2.0 200 OK\r\nContact: {value}\r\n\r\n");
-            assert!(super::removal_leaves_contact_listed_on(
-                &response,
-                "Agent",
-                "192.0.2.5",
-                5062,
-                Some("udp")
-            ));
-        }
-    }
-
-    #[test]
     fn registration_lifetimes_allow_header_whitespace_without_accepting_ambiguity() {
         let endpoint = ("192.0.2.5", 5062, "udp");
-        let listed =
-            |msg: &str| super::removal_leaves_contact_listed(msg, "Agent", endpoint.0, endpoint.1);
         for name in ["Contact ", "m\t"] {
             let response = format!("SIP/2.0 200 OK\r\n{name}: <sip:Agent@192.0.2.5:5062>");
             let positive = format!("{response};expires=120\r\nExpires: 0\r\n\r\n");
-            assert!(listed(&positive));
             assert_eq!(
                 response_registration_expires_on(&positive, "Agent", 60, endpoint),
                 120
             );
-            assert!(listed(&format!("{response}\r\n\r\n")));
             let zero = format!("{response}\r\nExpires \t: 0\r\n\r\n");
-            assert!(!listed(&zero));
             assert_eq!(
                 response_registration_expires_on(&zero, "Agent", 60, endpoint),
                 0
             );
-            assert!(listed(&format!(
-                "{response}\r\nExpires: 0\r\nExpires : 120\r\n\r\n"
-            )));
+            let duplicate = format!("{response}\r\nExpires: 0\r\nExpires : 120\r\n\r\n");
+            assert_eq!(
+                response_registration_expires_on(&duplicate, "Agent", 60, endpoint),
+                60
+            );
         }
     }
 
-    #[test]
-    fn removal_requires_an_unambiguous_zero_expiry_for_a_listed_binding() {
-        for (parameters, global, listed) in [
-            ("", "", true),
-            ("", "Expires: 99\r\n", true),
-            ("", "Expires: 0\r\n", false),
-            ("", "Expires \t: 0\r\n", false),
-            ("", "Expires: 0\r\nExpires : 60\r\n", true),
-            ("", "Expires: malformed\r\n", true),
-            (";expires=000", "Expires: 99\r\n", false),
-            (";expires=12", "Expires: 0\r\n", true),
-            (";expires=malformed", "Expires: 0\r\n", true),
-            (";expires", "", true),
-            (";expires=0;expires=10", "", true),
-            (r#";note="one;expires=0;two""#, "", true),
+    #[tokio::test]
+    async fn matching_unregister_ok_confirms_offline_once_regardless_of_contact_lifetime() {
+        for contact in [
+            "<sip:1001@127.0.0.1:5060>;expires=300",
+            "<sip:1001@127.0.0.1:5060>",
+            "<sip:1001@127.0.0.1:5060>;expires=malformed",
+            "<sip:1001@127.0.0.1:5060>;expires=0;expires=10",
+            "<sip:1001@127.0.0.1:5060>;expires=0",
+            "<sip:1001@192.0.2.10:7777>;expires=300",
         ] {
+            let engine = Arc::new(SipEngine::without_transport_for_test());
+            let mut ctx = provisional_context("removal-call", "z9hG4bK-removal");
+            let registrar = ctx.server_addr.unwrap();
+            ctx.pending_unregister = true;
+            let (confirmation, waiting) = tokio::sync::watch::channel(false);
+            ctx.unregister_confirmation = Some(confirmation);
+            engine
+                .registered_accounts
+                .write()
+                .insert("account-1".into(), ctx);
             let response = format!(
-                "SIP/2.0 200 OK\r\nm: <sip:Agent@192.0.2.5:5062>{parameters}\r\n{global}\r\n"
+                "SIP/2.0 200 OK\r\nVia: SIP/2.0/UDP 127.0.0.1;branch=z9hG4bK-removal\r\n\
+                 Call-ID: removal-call\r\nCSeq: 1 REGISTER\r\nContact: {contact}\r\nContent-Length: 0\r\n\r\n"
             );
-            assert_eq!(
-                super::removal_leaves_contact_listed(&response, "Agent", "192.0.2.5", 5062),
-                listed,
-                "{parameters} {global}"
-            );
+            engine.handle_register_response(&response, 200, registrar);
+            assert!(*waiting.borrow());
+            assert!(engine.registered_accounts.read().is_empty());
+            engine.handle_register_response(&response, 200, registrar);
+            let mut events = engine.event_rx().lock().await;
+            assert!(matches!(
+                events.try_recv(),
+                Ok(crate::sip::SipEvent::RegistrationStatus { account_id, status, message })
+                    if account_id == "account-1" && status == "unregistered" && message.is_empty()
+            ));
+            assert!(events.try_recv().is_err());
         }
     }
 

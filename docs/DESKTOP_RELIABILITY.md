@@ -75,19 +75,19 @@ accounts or transports, wait for any unconfirmed binding to expire.
 
 The dialer and Settings share one native account switch. A selection made
 during a status change waits for that command to finish. Removal requests
-set both `Expires: 0` and `Contact` parameter `expires=0`, including on
-authenticated retries. This lets a registrar that echoes only the contact
-confirm removal.
+set both `Expires: 0` and the `Contact` parameter `expires=0`, including on
+authenticated retries.
 
-If a removal response still lists the contact, Calltrix waits briefly and
-queries the same registrar once. This [binding query](https://www.rfc-editor.org/rfc/rfc3261.html#section-10.2.3)
-omits both `Contact` and `Expires`. It cannot remove other devices. The
-original account stays selected if the server cannot confirm removal.
-A positive or ambiguous lifetime on the same contact keeps the next account
-offline. Select **Retry** to repeat the request to go offline. The
-dialer status tooltip and the account card in Settings show the reported reason
-when available, such as a timeout, a SIP refusal code, or a contact still listed
-by the registrar. An active dialog can still receive its BYE.
+Calltrix marks the account **Offline** as soon as a `200 OK` matches the
+pending removal request. It accepts the response even if it still lists
+the old `Contact` with a positive or unclear lifetime. Calltrix skips any
+further query of the registrar's contact list. A response to an earlier
+request cannot confirm disconnection.
+
+If the server rejects the request or it times out, the original account
+remains selected. Select **Retry** to request disconnection again. The
+dialer status tooltip and the account card in Settings show the reason
+when available.
 
 The initial audio setup wait is limited to ten seconds. If two session
 opens or shutdowns are unfinished, a new open returns a busy error.
