@@ -4,7 +4,7 @@ version = "0.1.1"
 description = "Windows-first open-source SIP softphone"
 authors = ["Calltrix Team"]
 edition = "2021"
-rust-version = "1.90"
+rust-version = "1.94"
 license = "MIT"
 repository = "https://github.com/chighladze/calltrix-desktop"
 
@@ -13,12 +13,13 @@ name = "calltrix_lib"
 crate-type = ["lib", "cdylib", "staticlib"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { version = "2.8.1", features = [] }
 
 [dependencies]
-tauri = { version = "~2.12.5", features = [] }
-tauri-plugin-notification = "2"
-tauri-plugin-dialog = "2"
+tauri = { version = "~2.13.1", features = [] }
+# Keep the Linux notification stack on zbus 6 (see docs/RELEASE_PROCESS.md).
+tauri-plugin-notification = "=2.3.3"
+tauri-plugin-dialog = "2.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }

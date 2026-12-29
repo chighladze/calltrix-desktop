@@ -28,9 +28,9 @@
     "release:snapshot": "node scripts/release-candidate.mjs snapshot"
   },
   "dependencies": {
-    "@tauri-apps/api": "~2.12.5",
-    "@tauri-apps/plugin-dialog": "^2.6.0",
-    "@tauri-apps/plugin-notification": "^2.0.0",
+    "@tauri-apps/api": "~2.13.0",
+    "@tauri-apps/plugin-dialog": "^2.9.0",
+    "@tauri-apps/plugin-notification": "2.3.3",
     "clsx": "^2.1.0",
     "lucide-react": "^0.400.0",
     "react": "^18.3.1",
