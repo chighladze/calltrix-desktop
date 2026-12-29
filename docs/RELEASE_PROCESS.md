@@ -71,19 +71,12 @@ has a source digest in the notices check. Review any change to that directory,
 including the upstream licenses, before updating its digest. Return to the
 registry package when a compatible release uses the fixed D-Bus dependency.
 
-The audit reads the full lockfile with no advisory exclusions. The following
-unmaintained dependencies may be present in the lockfile only. Each must
-be absent from both the Windows build and application dependency trees.
-
-| Advisory | Locked version | Reason |
-| --- | --- | --- |
-| [RUSTSEC-2026-0543](https://rustsec.org/advisories/RUSTSEC-2026-0543.html) | chrono 0.4.43 | Optional serde_with dependency. The application uses Jiff. |
-
-Maintenance warnings for fxhash and proc-macro-error are restricted to
-reviewed versions. The glib warning requires its absence from the Windows
-graphs. The legacy rand 0.7.3 warning requires
-a build-only dependency without the log feature. Vulnerabilities, withdrawn
-crate versions, filtered reports and unreviewed findings block the check.
+Keep the notification plugin at 2.3.3 on both sides of the Tauri API
+until a newer release preserves the zbus 6 dependency tree on Linux.
+The audit reads the full lockfile and rejects all RustSec findings,
+including maintenance warnings and withdrawn crate versions. It also
+rejects filtered reports. Both Windows dependency trees must stay free
+of glib, chrono, zbus and rand 0.7, including build dependencies.
 Run `node --test scripts/audit-windows.test.mjs` to test the rejection cases.
 For any other release, start with `cargo audit --deny warnings` in
 `src-tauri` and obtain a fresh review.

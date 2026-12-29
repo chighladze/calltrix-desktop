@@ -1,5 +1,4 @@
-// Evaluate the full lockfile first. Only the Windows x64 release has a reviewed
-// allowance. No --ignore flags, target filters or severity filters go to RustSec.
+// Check the full lockfile without RustSec exceptions or target filters.
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
@@ -8,34 +7,19 @@ import { cargoTreeArgs } from './cargo-tree.mjs';
 import { assertVersions, versionEntries } from './release-candidate.mjs';
 
 const windows = 'x86_64-pc-windows-msvc';
-const registry = 'registry+https://github.com/rust-lang/crates.io-index';
-
-// Previous maintenance warnings. Tighten allowances to a crate AND version.
-const reviewed = new Map([
-  ['RUSTSEC-2024-0370', 'proc-macro-error 1.0.4'],
-  ['RUSTSEC-2025-0057', 'fxhash 0.2.1'],
-]);
-
-// A weak serde_with edge retains chrono in the lockfile only.
-const lockOnly = new Map([
-  ['RUSTSEC-2026-0543', 'chrono 0.4.43'],
-]);
 
 export function verifyAudit(report, scope, build, runtime, lock) {
   const { version, channel, target } = scope;
   if (version !== '0.1.1' || channel !== 'alpha' || target !== windows) {
-    throw Error('RustSec allowance requires Windows x64 0.1.1 alpha');
+    throw Error('This audit requires Windows x64 0.1.1 alpha');
   }
   const packages = lock.split(/^\[\[package\]\]\r?\n/m).slice(1);
   for (const block of packages) {
     const name = block.match(/^name = "([^"]+)"\r?$/m)?.[1];
     const locked = block.match(/^version = "([^"]+)"\r?$/m)?.[1];
     if (!name || !locked) throw Error('Unexpected Cargo.lock entry');
-    for (const pair of lockOnly.values()) {
-      if (pair.startsWith(name + ' ') && (pair !== name + ' ' + locked ||
-          block.match(/^source = "([^"]+)"\r?$/m)?.[1] !== registry)) {
-        throw Error('Unreviewed lockfile dependency ' + name);
-      }
+    if (['chrono', 'fxhash', 'proc-macro-error'].includes(name)) {
+      throw Error('Unreviewed lockfile dependency ' + name);
     }
   }
   const { settings, vulnerabilities, warnings } = report;
@@ -58,36 +42,22 @@ export function verifyAudit(report, scope, build, runtime, lock) {
     return lines.map(line => {
       const match = /^([\w-]+) v([^\s|]+)(?: \(.+\))?\|([^ ]*)(?: \(\*\))?$/.exec(line.trimEnd());
       if (!match) throw Error('Unexpected Cargo tree format');
-      return { name: match[1], version: match[2], features: match[3].split(',') };
+      return { name: match[1], version: match[2] };
     });
   });
   const all = graphs.flat();
-  const excluded = new Set([...lockOnly.values()].map(value => value.split(' ')[0]));
-  for (const name of ['glib', 'zbus', 'zbus_names', 'zvariant', 'zvariant_derive']) excluded.add(name);
+  const excluded = new Set(['chrono', 'glib', 'zbus', 'zbus_names', 'zvariant', 'zvariant_derive']);
   if (all.some(dep => excluded.has(dep.name))) throw Error('Excluded dependency present in Windows build');
-  const legacyRand = dep => dep.name === 'rand' && dep.version === '0.7.3';
-  if (graphs[1].some(legacyRand) || all.some(dep => legacyRand(dep) && dep.features.includes('log'))) {
+  if (all.some(dep => dep.name === 'rand' && dep.version.startsWith('0.7.'))) {
     throw Error('Unreviewed legacy rand usage');
   }
-  const checked = [];
   for (const [kind, entries] of Object.entries(warnings)) {
     if (!Array.isArray(entries)) throw Error('Malformed warning group');
-    for (const { kind: actual, package: pkg, advisory } of entries) {
-      const id = advisory?.id;
-      const pair = pkg.name + ' ' + pkg.version;
-      if (actual !== kind || advisory?.informational !== kind ||
-          advisory.package !== pkg.name || pkg.source !== registry) throw Error('Unreviewed RustSec finding');
-      const allowed = kind === 'unmaintained' && (reviewed.get(id) === pair || lockOnly.get(id) === pair);
-      // GTK's glib is outside the Windows graph. Legacy rand must remain a
-      // build dependency without logging. Runtime rand must be patched.
-      const glib = kind === 'unsound' && id === 'RUSTSEC-2024-0429' && pair === 'glib 0.18.5';
-      const rand = kind === 'unsound' && id === 'RUSTSEC-2026-0097' && pair === 'rand 0.7.3' &&
-        graphs[0].some(legacyRand);
-      if (!allowed && !glib && !rand) throw Error('Unreviewed RustSec warning ' + id + ' ' + pair);
-      checked.push(id + ' ' + pair);
+    if (entries.length) {
+      const { advisory, package: pkg } = entries[0] ?? {};
+      throw Error('Unreviewed RustSec warning ' + (advisory?.id ?? kind) + ' ' + pkg?.name + ' ' + pkg?.version);
     }
   }
-  return checked;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -103,7 +73,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   const report = JSON.parse(cargo(['audit', '--json', '--file', 'Cargo.lock']));
   const tree = edges => cargo(cargoTreeArgs('--locked', '--all-features', '--target', windows, '--edges', edges,
     '--prefix', 'none', '--format', '{p}|{f}'));
-  const reviewedWarnings = verifyAudit(report, { version, channel, target },
+  verifyAudit(report, { version, channel, target },
     tree('normal,build,dev'), tree('normal,no-proc-macro'), lock);
-  console.log('Reviewed RustSec warnings for Windows x64 ' + version + ' ' + channel, reviewedWarnings);
+  console.log('RustSec audit passed without warnings for Windows x64 ' + version + ' ' + channel);
 }

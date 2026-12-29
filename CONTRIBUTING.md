@@ -6,7 +6,7 @@ Thanks for contributing to Calltrix.
 
 - Node.js 24 with its bundled npm, matching the Windows packaging workflow.
 - Current stable Rust with Cargo, Clippy and rustfmt. The crate declares Rust
-  1.90 as its minimum. Windows x64 builds use the MSVC target.
+  1.94 as its minimum. Windows x64 builds use the MSVC target.
 - [Tauri v2 prerequisites](https://v2.tauri.app/start/prerequisites/),
   including Microsoft C++ Build Tools and WebView2 on Windows.
 

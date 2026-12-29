@@ -105,12 +105,12 @@ matrix rows.
 
 ## Build toolchain
 
-Use Node.js 24 and stable Rust for Windows x64. The crate declares Rust 1.90
-as its minimum. To check that minimum independently, install the 1.90.0
+Use Node.js 24 and stable Rust for Windows x64. The crate declares Rust 1.94
+as its minimum. To check that minimum independently, install the 1.94.0
 MSVC toolchain and run this command from `src-tauri/`.
 
 ```text
-cargo +1.90.0 check --all-targets --all-features --locked
+cargo +1.94.0 check --all-targets --all-features --locked
 ```
 
 Record the exact toolchain and result for each release. A build check alone
