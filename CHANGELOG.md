@@ -7,6 +7,9 @@ The format is based on Keep a Changelog and this project follows Semantic Versio
 ## [Unreleased]
 
 ### Changed
+- SIP connection warnings appear only in account settings. The title bar
+  shows registration status. Connected and held calls show the protocols
+  in use, such as **UDP + RTP** or **TLS + SRTP**.
 - Calltrix now shows **Offline** as soon as the SIP server replies `200 OK`
   to the disconnection request, even if the reply still lists this device.
   Calltrix no longer sends a second request to check the contact list.

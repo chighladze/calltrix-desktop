@@ -34,12 +34,13 @@ describe("ActiveCallView dialing controls", () => {
     "uses negotiated media while %s even with a stale encryption flag",
     (state) => {
       for (const [mediaSecurity, label] of [
-        ["udpRtp", "Unencrypted"], ["tcpRtp", "Unencrypted"], ["tlsRtp", "Audio unencrypted"],
+        ["udpRtp", "UDP + RTP"], ["tcpRtp", "TCP + RTP"], ["tlsRtp", "TLS + RTP"],
         ["tlsSrtp", "TLS + SRTP"], [undefined, "Security unknown"],
       ] as const) {
         const call = { ...callInState(state), mediaSecurity, isEncrypted: mediaSecurity !== "tlsSrtp" };
         const markup = renderToStaticMarkup(createElement(ActiveCallView, { call }));
         expect(markup).toContain(`>${label}</span>`);
+        expect(markup).not.toMatch(/unencrypted|lucide-lock-open/i);
         if (mediaSecurity !== "tlsSrtp") expect(markup).not.toContain("TLS + SRTP");
       }
     },

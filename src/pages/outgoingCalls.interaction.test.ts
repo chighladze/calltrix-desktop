@@ -389,18 +389,18 @@ describe("CT-01 outgoing call interactions", () => {
     expect(useCallStore.getState().callActionError).toBeNull();
   });
 
-  it("keeps a single unencrypted label when switching between the dialer and the compact call bar", async () => {
+  it("keeps a single transport label when switching between the dialer and the compact call bar", async () => {
     await mountAt("/");
     await placeCall("/");
     await act(async () => { setup.resolve(1001); });
     await emitState(1001, "connected", "udpRtp");
-    expect(textContent(renderer!.root).match(/Unencrypted/g)).toHaveLength(1);
+    expect(textContent(renderer!.root).match(/UDP \+ RTP/g)).toHaveLength(1);
     await click("Navigate /contacts");
-    expect(textContent(renderer!.root).match(/Unencrypted/g)).toHaveLength(1);
+    expect(textContent(renderer!.root).match(/UDP \+ RTP/g)).toHaveLength(1);
     await click("Return to call");
-    expect(textContent(renderer!.root).match(/Unencrypted/g)).toHaveLength(1);
+    expect(textContent(renderer!.root).match(/UDP \+ RTP/g)).toHaveLength(1);
     await emitState(1001, "disconnected");
-    expect(textContent(renderer!.root)).not.toContain("Unencrypted");
+    expect(textContent(renderer!.root)).not.toContain("UDP + RTP");
   });
 
   it("binds security to the exact early event and retains it on hold across navigation", async () => {
@@ -691,7 +691,7 @@ describe("CT-02 active-call recovery", () => {
     await mountAt("/");
 
     expect(useCallStore.getState().activeCalls).toEqual([recovered]);
-    expect(textContent(renderer!.root)).toContain("Audio unencrypted");
+    expect(textContent(renderer!.root)).toContain("TLS + RTP");
     expect(button("Hang up")).toBeDefined();
   });
 

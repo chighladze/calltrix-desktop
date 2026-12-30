@@ -53,7 +53,8 @@ See the [release process](docs/RELEASE_PROCESS.md) and the
    phone system administrator gave you and the test account credentials.
 2. Under **Registrar → SIP transport and security**, choose **TLS + SRTP** if the
    server supports SDES-SRTP. Use the suggested port unless your administrator
-   specifies another one. Save, select the account and go online.
+   specifies another one. Review the connection notice in the account
+   settings. Save, select the account and go online.
 3. Place a test call. **Online** confirms registration. Check the label on
    the connected call to see how the audio is protected.
 
@@ -64,10 +65,10 @@ disconnection again. Wait for **Offline** before switching accounts.
 
 | Setting | Suggested port | Connected call label | Protection |
 | --- | --- | --- | --- |
-| UDP + RTP (new account default in v0.1.1) | 5060 | Unencrypted | Signaling, messages and audio sent in the clear |
-| TCP + RTP | 5060 | Unencrypted | Same exposure over a TCP signaling connection |
-| UDP + TCP | 5060 | Unencrypted | Selects signaling transport by request size. Audio uses plain RTP |
-| TLS only | 5061 | Audio unencrypted | SIP and messages encrypted to the server |
+| UDP + RTP (new account default in v0.1.1) | 5060 | UDP + RTP | Signaling, messages and audio sent in the clear |
+| TCP + RTP | 5060 | TCP + RTP | Same exposure over a TCP signaling connection |
+| UDP + TCP | 5060 | UDP + RTP or TCP + RTP | Selects signaling transport by request size. Audio uses plain RTP |
+| TLS only | 5061 | TLS + RTP | SIP and messages encrypted to the server. Audio is unencrypted |
 | TLS + SRTP (recommended) | 5061 | TLS + SRTP | SIP, messages and audio encrypted to your provider |
 
 The [published v0.1.0 packages](docs/releases/v0.1.0.md) still default to

@@ -17,7 +17,6 @@ import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import { OutgoingCallStatus } from "../components/OutgoingCallStatus";
 import { IncomingCallsRegion } from "../components/IncomingCallsRegion";
 import { RegistrationStatusButton } from "../components/RegistrationStatusButton";
-import { connectionPreset, type SipConnectionPreset } from "../utils/productCapabilities";
 import { AppNotificationRegion } from "../components/StartupRecoveryBanner";
 import { useAnswerHotkey } from "../hooks/useAnswerHotkey";
 import { useIncomingCallActionUpdates } from "../hooks/useIncomingCallActionUpdates";
@@ -256,7 +255,6 @@ export function AppLayout() {
   const disconnectFailure = selectedAccountId ? unregisterFailureMessages.get(selectedAccountId) : undefined;
   const errorMessage = currentStatus === "unregisterFailed" ? disconnectFailure ?? null : friendlyRegistrationMessage(rawErrorMessage);
   const selectedAccount = accounts.find((account) => account.id === selectedAccountId);
-  const canToggleStatus = Boolean(selectedAccount?.enabled);
   const noteSummaryUnavailable = noteSummaryError !== null;
 
   async function toggleNotesWindow() {
@@ -288,14 +286,13 @@ export function AppLayout() {
     <div className="flex flex-col h-screen text-white bg-transparent">
       <TitleBar
         registrationStatus={currentStatus}
-        preset={selectedAccount && connectionPreset(selectedAccount)}
+        accountEnabled={selectedAccount?.enabled}
         errorMessage={errorMessage}
         operationError={disconnectFailure ?? null}
         pendingStatusAction={selectedAccountId ? pendingRegistrationActions.get(selectedAccountId) ?? null : null}
         statusChangeBlocked={
           switchingAccountIds.length > 0 || [...pendingRegistrationActions.keys()].some(id => id !== selectedAccountId)
         }
-        canToggleStatus={canToggleStatus}
         onToggleStatus={toggleOnlineStatus}
         dueNoteCount={noteSummary.dueCount}
         noteSummaryLoading={noteSummaryLoading}
@@ -347,13 +344,12 @@ export function AppLayout() {
 }
 
 function TitleBar({
-  preset,
+  accountEnabled,
   registrationStatus,
   errorMessage,
   operationError,
   pendingStatusAction,
   statusChangeBlocked,
-  canToggleStatus,
   onToggleStatus,
   dueNoteCount,
   noteSummaryLoading,
@@ -363,12 +359,11 @@ function TitleBar({
   onToggleNotes,
 }: {
   registrationStatus: RegistrationStatus;
-  preset?: SipConnectionPreset;
+  accountEnabled: boolean | undefined;
   errorMessage: string | null;
   operationError: string | null;
   pendingStatusAction: RegistrationStatusAction | null;
   statusChangeBlocked: boolean;
-  canToggleStatus: boolean;
   onToggleStatus: () => void;
   dueNoteCount: number;
   noteSummaryLoading: boolean;
@@ -480,9 +475,8 @@ function TitleBar({
         />
 
         <RegistrationStatusButton
-          preset={preset}
+          accountEnabled={accountEnabled}
           status={registrationStatus}
-          canToggle={canToggleStatus}
           pendingAction={pendingStatusAction}
           blockedByOtherAccount={statusChangeBlocked}
           errorMessage={errorMessage}

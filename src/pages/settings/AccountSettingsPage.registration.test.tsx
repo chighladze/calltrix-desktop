@@ -7,6 +7,7 @@ import { AppLayout } from "../../layouts/AppLayout";
 import { useAccountStore } from "../../store/accountStore";
 import type { Account } from "../../types";
 import { accountApi } from "../../utils/api";
+import { CONNECTION_PRESETS } from "../../utils/productCapabilities";
 import { AccountSettingsPage } from "./AccountSettingsPage";
 
 vi.mock("../../utils/api", () => ({
@@ -49,6 +50,25 @@ beforeEach(() => {
 afterEach(() => { act(() => renderer?.unmount()); vi.unstubAllGlobals(); });
 
 describe("registration from account settings", () => {
+  it.each(CONNECTION_PRESETS)("shows the $id notice only in account settings", async (preset) => {
+    vi.stubGlobal("window", new EventTarget());
+    const selected = { ...account, transport: preset.transport, srtp: preset.srtp };
+    vi.mocked(accountApi.getAll).mockResolvedValue([selected]);
+    useAccountStore.setState({ selectedAccountId: selected.id, accounts: [selected] });
+    await act(async () => {
+      renderer = create(
+        <MemoryRouter>
+          <Routes><Route element={<AppLayout />}><Route index element={<AccountSettingsPage />} /></Route></Routes>
+        </MemoryRouter>
+      );
+    });
+    expect(renderer.root.findByProps({ role: "note" }).children.join("")).toBe(preset.notice);
+    expect(renderer.root.findByProps({ "aria-label": "SIP online status" }).props.title).toBe("Go online");
+    const page = JSON.stringify(renderer.toJSON());
+    expect(page.indexOf(preset.notice)).toBe(page.lastIndexOf(preset.notice));
+    expect(page).not.toMatch(/"(?:Unencrypted|Plain audio)"/);
+  });
+
   it("associates each saved account with its own connection policy", async () => {
     vi.mocked(accountApi.getAll).mockResolvedValueOnce([
       account, { ...account, id: "second", label: "Second", transport: "tls", srtp: "required" },

@@ -1,15 +1,13 @@
 import { clsx } from "clsx";
-import { CircleAlert, Loader2, LockOpen } from "lucide-react";
+import { CircleAlert, Loader2 } from "lucide-react";
 import { useId } from "react";
 import type { RegistrationStatus } from "../types";
-import type { SipConnectionPreset } from "../utils/productCapabilities";
-import { getRegistrationStatusAction, registrationActionError, type RegistrationStatusAction } from "../utils/registrationStatusToggle";
+import { registrationActionError, type RegistrationStatusAction } from "../utils/registrationStatusToggle";
 import { HANDOVER_UNCONFIRMED } from "../utils/sipRegistration";
 
 interface RegistrationStatusButtonProps {
-  preset?: SipConnectionPreset;
+  accountEnabled: boolean | undefined;
   status: RegistrationStatus;
-  canToggle: boolean;
   pendingAction: RegistrationStatusAction | null;
   blockedByOtherAccount: boolean;
   errorMessage: string | null;
@@ -28,9 +26,8 @@ interface RegistrationStatusPresentation {
 }
 
 function getRegistrationStatusPresentation({
-  preset,
+  accountEnabled,
   status,
-  canToggle,
   pendingAction,
   blockedByOtherAccount,
   errorMessage,
@@ -41,8 +38,8 @@ function getRegistrationStatusPresentation({
 >): RegistrationStatusPresentation {
   const online = status === "registered";
 
-  if (!canToggle) {
-    if (preset) {
+  if (!accountEnabled) {
+    if (accountEnabled === false) {
       return {
         label: "Disabled",
         description: "Enable this SIP account in Settings to change its status.",
@@ -164,9 +161,8 @@ function getRegistrationStatusPresentation({
 }
 
 export function RegistrationStatusButton({
-  preset,
+  accountEnabled,
   status,
-  canToggle,
   pendingAction,
   blockedByOtherAccount,
   errorMessage,
@@ -175,18 +171,16 @@ export function RegistrationStatusButton({
 }: RegistrationStatusButtonProps) {
   const descriptionId = useId();
   const presentation = getRegistrationStatusPresentation({
-    preset,
+    accountEnabled,
     status,
-    canToggle,
     pendingAction,
     blockedByOtherAccount,
     errorMessage,
     operationError,
   });
-  const disabled = !canToggle || presentation.busy;
+  const disabled = !accountEnabled || presentation.busy;
   const online = status === "registered";
   const retryDisconnect = !disabled && status === "unregisterFailed";
-  const canConnect = !disabled && getRegistrationStatusAction(status) === "go-online";
 
   return (
     <>
@@ -214,7 +208,7 @@ export function RegistrationStatusButton({
             "cursor-wait border-warning-500/35 bg-warning-500/10 text-warning-300",
           presentation.tone === "error" &&
             "border-danger-500/35 bg-danger-500/10 text-danger-300 enabled:hover:border-danger-400/55 enabled:hover:bg-danger-500/15",
-          !canToggle && "cursor-not-allowed opacity-60",
+          !accountEnabled && "cursor-not-allowed opacity-60",
         )}
       >
         {presentation.busy ? (
@@ -225,7 +219,7 @@ export function RegistrationStatusButton({
           />
         ) : presentation.error ? (
           <CircleAlert size={10} className="shrink-0" aria-hidden="true" />
-        ) : canToggle ? (
+        ) : accountEnabled ? (
           <span
             aria-hidden="true"
             className={clsx(
@@ -244,28 +238,8 @@ export function RegistrationStatusButton({
           {presentation.description}
         </span>
       )}
-      {canConnect && preset?.srtp === "disabled" && (
-        <>
-          <span
-            aria-hidden="true"
-            data-tauri-drag-region
-            title={preset.notice}
-            className="absolute left-full ml-1 inline-flex items-center gap-0.5 whitespace-nowrap text-[9px] font-medium leading-tight text-warning-300"
-          >
-            <LockOpen size={10} className="pointer-events-none" />
-            {preset.transport === "tls" ? "Plain audio" : "Unencrypted"}
-          </span>
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute left-0 top-full mt-2 hidden w-60 rounded-lg border border-warning-500/25 bg-surface-950 px-3 py-2 text-[11px] leading-snug text-warning-100 shadow-lg peer-focus-visible:block"
-          >
-            {preset.notice}
-          </span>
-        </>
-      )}
       <span id={descriptionId} className="sr-only">
         {presentation.description}
-        {canConnect && preset && ` ${preset.notice}`}
       </span>
       <span className="sr-only" aria-live="polite" aria-atomic="true">
         {presentation.announcement}

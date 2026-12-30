@@ -1,5 +1,5 @@
 import { clsx } from "clsx";
-import { Lock, LockOpen } from "lucide-react";
+import { Lock } from "lucide-react";
 import type { ActiveCall } from "../types";
 import type { SipConnectionPreset } from "../utils/productCapabilities";
 
@@ -21,6 +21,8 @@ export function AlphaNetworkNotice({ id, preset }: { id: string; preset: SipConn
   );
 }
 
+const rtpLabels = { udpRtp: "UDP + RTP", tcpRtp: "TCP + RTP", tlsRtp: "TLS + RTP" };
+
 export function CallEncryptionLabel({ call }: { call: Pick<ActiveCall, "state" | "mediaSecurity"> }) {
   if (call.state !== "connected" && call.state !== "onHold") return null;
   if (call.mediaSecurity === "tlsSrtp") {
@@ -39,9 +41,8 @@ export function CallEncryptionLabel({ call }: { call: Pick<ActiveCall, "state" |
     return <span role="status" className="text-[11px] text-surface-400">Security unknown</span>;
   }
   return (
-    <span role="status" className="inline-flex shrink-0 items-center gap-1 text-[11px] text-warning-300">
-      <LockOpen size={12} aria-hidden="true" />
-      {call.mediaSecurity === "tlsRtp" ? "Audio unencrypted" : "Unencrypted"}
+    <span role="status" className="shrink-0 text-[11px] text-surface-400">
+      {rtpLabels[call.mediaSecurity]}
     </span>
   );
 }

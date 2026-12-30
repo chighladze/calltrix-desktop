@@ -4,7 +4,6 @@ import { describe, expect, it } from "vitest";
 import { RegistrationStatusButton } from "./RegistrationStatusButton";
 import { friendlyRegistrationMessage, HANDOVER_UNCONFIRMED } from "../utils/sipRegistration";
 import { registrationActionError } from "../utils/registrationStatusToggle";
-import { connectionPreset, DEFAULT_CONNECTION_PRESET, SECURE_CONNECTION_PRESET } from "../utils/productCapabilities";
 
 function renderButton(
   props: Partial<Parameters<typeof RegistrationStatusButton>[0]> = {},
@@ -12,8 +11,7 @@ function renderButton(
   return renderToStaticMarkup(
     createElement(RegistrationStatusButton, {
       status: "unregistered",
-      preset: DEFAULT_CONNECTION_PRESET,
-      canToggle: true,
+      accountEnabled: true,
       pendingAction: null,
       blockedByOtherAccount: false,
       errorMessage: null,
@@ -25,40 +23,17 @@ function renderButton(
 }
 
 describe("RegistrationStatusButton", () => {
-  it("warns before connecting and retrying without adding a confirmation step", () => {
+  it("keeps the header focused on registration when connecting or retrying", () => {
     for (const markup of [
       renderButton(),
-      renderButton({ preset: connectionPreset({ transport: "tcp", srtp: "disabled" }) }),
-      renderButton({ preset: connectionPreset({ transport: "udpTcp", srtp: "disabled" }) }),
       renderButton({ status: { error: { message: "Timeout" } }, errorMessage: "Timeout" }),
     ]) {
-      expect(markup).toContain("lucide-lock-open");
-      expect(markup).toContain(">Unencrypted<");
-      expect(markup).not.toContain("<br");
-      expect(markup).toContain("peer-focus-visible:block");
-      expect(markup).toContain('title="Use a trusted test network only.');
-      expect(markup).toContain("Use a trusted test network only. Calls and messages are unencrypted.");
+      expect(markup).toContain(">Offline<");
+      expect(markup).not.toMatch(/lucide-lock-open|unencrypted|plain audio|trusted test network/i);
+      expect(markup).not.toContain("peer-focus-visible:block");
       expect(markup.match(/<button /g)).toHaveLength(1);
       expect(markup).not.toContain(' disabled=""');
     }
-  });
-
-  it("distinguishes TLS signaling alone from an SRTP requirement before connecting", () => {
-    const secure = renderButton({ preset: SECURE_CONNECTION_PRESET });
-    expect(secure).not.toContain("Unencrypted");
-    expect(secure).toContain("trusted server certificate");
-    const tls = renderButton({ preset: connectionPreset({ transport: "tls", srtp: "disabled" }) });
-    expect(tls).toContain("Plain audio");
-    expect(tls).toContain("Audio is unencrypted");
-    expect(tls).not.toContain("messages are unencrypted");
-  });
-
-  it("hides the connection warning when the next action cannot register", () => {
-    expect(renderButton({ status: "registered" })).not.toContain("Unencrypted");
-    expect(renderButton({ status: "unregisterFailed" })).not.toContain("Unencrypted");
-    expect(renderButton({ canToggle: false })).not.toContain("Unencrypted");
-    expect(renderButton({ pendingAction: "go-online" })).not.toContain("Unencrypted");
-    expect(renderButton({ blockedByOtherAccount: true })).not.toContain("Unencrypted");
   });
 
   it("prioritizes the disconnection evidence in the tooltip and accessible text", () => {
@@ -203,7 +178,7 @@ describe("RegistrationStatusButton", () => {
   });
 
   it("uses a native disabled state when no account is selected", () => {
-    const markup = renderButton({ canToggle: false, preset: undefined });
+    const markup = renderButton({ accountEnabled: undefined });
 
     expect(markup).toContain(">No account<");
     expect(markup).toContain(" disabled");
@@ -213,7 +188,7 @@ describe("RegistrationStatusButton", () => {
   });
 
   it("does not tell the operator to add an account when the selected account is disabled", () => {
-    const markup = renderButton({ canToggle: false });
+    const markup = renderButton({ accountEnabled: false });
     expect(markup).toContain(">Disabled<");
     expect(markup).toContain("Enable this SIP account in Settings");
     expect(markup).toContain(" disabled");
