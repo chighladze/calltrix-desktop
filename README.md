@@ -10,6 +10,16 @@ TLS and SRTP are experimental. Use a fresh profile and a
 test account on a trusted test network. Avoid sensitive calls, messages
 and PINs in this alpha.
 
+<p align="center">
+  <a href="docs/screenshots/dialer.png"><img src="docs/screenshots/dialer.png" width="30%" alt="Dialer ready to call extension 201"></a>
+  &nbsp;
+  <a href="docs/screenshots/active-call.png"><img src="docs/screenshots/active-call.png" width="30%" alt="Active call with hold, keypad and transfer controls"></a>
+  &nbsp;
+  <a href="docs/screenshots/my-day.png"><img src="docs/screenshots/my-day.png" width="30%" alt="My Day report showing time online, call counts and talk time"></a>
+  <br>
+  <em>Calltrix with sample data</em>
+</p>
+
 ## Choose a Windows package
 
 Use the **v0.1.1** pre-release on [GitHub Releases](https://github.com/chighladze/calltrix-desktop/releases)
