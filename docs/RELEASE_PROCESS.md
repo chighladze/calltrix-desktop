@@ -63,8 +63,9 @@ The channel and target are explicit in `package.json` under
 `calltrixRelease`. Review any change to those fields, the application
 version or the dependency policy before starting another release.
 
-The Linux notification and single-instance plugins resolve to zbus 6.9.0
-to address [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724.html).
+The Linux notification and single-instance plugins resolve to zbus 6.10.0
+to address [RUSTSEC-2026-0724](https://rustsec.org/advisories/RUSTSEC-2026-0724.html)
+and [RUSTSEC-2026-0740](https://rustsec.org/advisories/RUSTSEC-2026-0740.html).
 The Windows graphs must stay free of zbus. The
 [vendored single-instance plugin](../src-tauri/vendor/tauri-plugin-single-instance/README.md)
 has a source digest in the notices check. Review any change to that directory,
